@@ -13,7 +13,7 @@ only with the owner's go-ahead.
 
 ## Local development
 
-Use current stable Go (1.27+) and Node.js LTS. Generate CSS before Go
+Use current stable Go (1.27.5+) and Node.js LTS. Generate CSS before Go
 commands and after changing templates. The binary embeds all UI assets.
 
 ```sh
