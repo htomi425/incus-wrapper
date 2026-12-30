@@ -329,15 +329,13 @@ Each task is sized for one small PR in dependency order. All GitHub Actions must
 
 ---
 
-## 9. Open Questions for the Owner
+## 9. Owner Decisions (2026-12-31)
 
-1. **Operator delete permission**: Should `operator` be allowed to delete instances (with typed confirmation + confirm token), or should `delete` be `admin`-only by default?
-2. **Initial deployment target**: Do you plan to deploy `incus-wrapper` primarily as a container image, a `systemd` unit, or both in MVP?
-3. **Phase 1 auth mode**: Is local file-configured user/password auth acceptable for MVP (with OIDC deferred to Phase 4), or do you want OIDC Authorization Code + PKCE in MVP?
-4. **Resource CRUD in MVP**: Are read-only list views sufficient for `images`/`profiles`/`networks`/`storage-pools`/`projects` in MVP, or is there one specific CRUD screen (e.g., profiles or projects) you want moved into MVP?
-5. **VM graphical console (`type=vga` / SPICE)**: Confirm that keeping SPICE out of MVP (serial `console` + `exec` only) is acceptable.
-
----
+1. **Operator delete permission**: `delete` is **admin-only by default** (`operator_can_delete: false`), relaxable by configuration.
+2. **Initial deployment target**: **Both** container image and `systemd` unit in MVP.
+3. **Phase 1 auth mode**: **Local file-configured user/password auth** for MVP; OIDC deferred to Phase 4.
+4. **Resource CRUD in MVP**: **Read-only list views** for `images`/`profiles`/`networks`/`storage-pools`/`projects`; CRUD later.
+5. **VM graphical console (`type=vga` / SPICE)**: **Deferred post-MVP**, provided postponing causes no implementation difficulty. It does not: exec/serial-console sessions and a future VGA session share the one-time session-ID + WS-proxy shape, so VGA can be added as a new session type without reworking T07. Serial `console` + `exec` only in MVP.
 
 ## 10. Official Documentation & References
 
