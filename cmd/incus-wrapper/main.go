@@ -37,7 +37,12 @@ func handler() http.Handler {
 }
 
 func main() {
-	server := &http.Server{Addr: ":8080", Handler: handler(), ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{
+		Addr: ":8080", Handler: handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       90 * time.Second,
+	}
 	log.Printf("incus-wrapper %s (%s) listening on %s", version, runtime.Version(), server.Addr)
 	log.Fatal(server.ListenAndServe())
 }

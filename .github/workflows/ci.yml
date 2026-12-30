@@ -32,6 +32,6 @@ jobs:
           test "$(docker run --rm --entrypoint id incus-wrapper:test -u)" = 65532
           docker run -d --name wrapper -p 127.0.0.1:8080:8080 incus-wrapper:test
           trap 'docker rm -f wrapper' EXIT
-          curl -fsS --retry 5 --retry-connrefused http://localhost:8080/api/v1/healthz | grep -F "$GITHUB_SHA"
+          curl -fsS --retry 5 --retry-all-errors http://localhost:8080/api/v1/healthz | grep -F "$GITHUB_SHA"
           curl -fsS http://localhost:8080/assets/app.css -o /tmp/app.css
           grep -Fq '.btn-outline' /tmp/app.css
