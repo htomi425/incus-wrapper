@@ -23,8 +23,12 @@ as a hypothesis to test, not a conclusion. Compare at least:
 - B. GUI + CLI wrapper: backend shells out to the `incus` command.
 - C. GUI talking directly to the Incus API from the browser
   (client certificates, CORS, and credential handling included in the eval).
-- D. The official UI (`incus-ui-canonical`): what it already covers, and
-  where it falls short for this use case (e.g. one endpoint at a time).
+- D. Existing web UIs: what they already cover, and where they fall short.
+  Owner's assessment going in: the existing UI is adapted/reused from
+  another project's UI (the LXD UI lineage, e.g. `incus-ui-canonical`) and
+  lacks features this project needs, and the newer UI effort is not yet at
+  a usable level. Verify or refute this with current evidence rather than
+  assuming it, and name the specific missing features.
 
 Evaluation axes: multi-host / multi-cluster support, where client
 certificates live, console/exec over WebSocket, tracking asynchronous
