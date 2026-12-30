@@ -39,7 +39,7 @@ func registry(t *testing.T) (string, string) {
 	return local + fmt.Sprintf(`  - id: remote
     mode: cluster
     transport: tls
-    endpoint: https://cluster.example.org:8443
+    endpoint: "https://cluster.example.org:8443"
     tls:
       ca_file: %[1]s/ca.crt
       client_cert_file: %[1]s/client.crt
@@ -96,29 +96,31 @@ func TestKeyPermissions(t *testing.T) {
 func TestInvalidHosts(t *testing.T) {
 	body, key := registry(t)
 	for name, s := range map[string]string{
-		"null":         "hosts: [null]",
-		"mixed null":   local + "  - null\n",
-		"overflow":     strings.Replace(body, ":8443", ":65536", 1),
-		"zero":         strings.Replace(body, ":8443", ":0", 1),
-		"empty port":   strings.Replace(body, ":8443", ":", 1),
-		"empty":        "",
-		"multiple":     local + "---\n" + local,
-		"duplicate":    strings.Replace(body, "id: remote", "id: local", 1),
-		"typo":         strings.Replace(local, "read_only", "readonly", 1),
-		"passphrase":   local + "    passphrase: sentinel\n",
-		"malformed":    strings.Replace(local, "true", "sentinel", 1),
-		"mode":         strings.Replace(local, "standalone", "unknown", 1),
-		"transport":    strings.Replace(local, "transport: unix", "transport: tcp", 1),
-		"socket":       strings.Replace(local, "/run", "run", 1),
-		"mixed":        local + "    endpoint: https://example.org\n",
-		"credentials":  strings.Replace(body, "https://", "https://user:sentinel@", 1),
-		"http":         strings.Replace(body, "https:", "http:", 1),
-		"missing key":  strings.Replace(body, key, key+".missing", 1),
-		"directory":    strings.Replace(body, key, filepath.Dir(key), 1),
-		"missing cert": strings.Replace(body, "client.crt", "missing.crt", 1),
-		"missing ca":   strings.Replace(body, "ca.crt", "missing.crt", 1),
-		"both":         body + "      server_fingerprint: " + strings.Repeat("ab", 32) + "\n",
-		"bad pin":      strings.Replace(body, "ca_file", "server_fingerprint", 1),
+		"null":            "hosts: [null]",
+		"blank read_only": strings.Replace(local, "true", "", 1),
+		"null read_only":  strings.Replace(local, "true", "null", 1),
+		"mixed null":      local + "  - null\n",
+		"overflow":        strings.Replace(body, ":8443", ":65536", 1),
+		"zero":            strings.Replace(body, ":8443", ":0", 1),
+		"empty port":      strings.Replace(body, ":8443", ":", 1),
+		"empty":           "",
+		"multiple":        local + "---\n" + local,
+		"duplicate":       strings.Replace(body, "id: remote", "id: local", 1),
+		"typo":            strings.Replace(local, "read_only", "readonly", 1),
+		"passphrase":      local + "    passphrase: sentinel\n",
+		"malformed":       strings.Replace(local, "true", "sentinel", 1),
+		"mode":            strings.Replace(local, "standalone", "unknown", 1),
+		"transport":       strings.Replace(local, "transport: unix", "transport: tcp", 1),
+		"socket":          strings.Replace(local, "/run", "run", 1),
+		"mixed":           local + "    endpoint: https://example.org\n",
+		"credentials":     strings.Replace(body, "https://", "https://user:sentinel@", 1),
+		"http":            strings.Replace(body, "https:", "http:", 1),
+		"missing key":     strings.Replace(body, key, key+".missing", 1),
+		"directory":       strings.Replace(body, key, filepath.Dir(key), 1),
+		"missing cert":    strings.Replace(body, "client.crt", "missing.crt", 1),
+		"missing ca":      strings.Replace(body, "ca.crt", "missing.crt", 1),
+		"both":            body + "      server_fingerprint: " + strings.Repeat("ab", 32) + "\n",
+		"bad pin":         strings.Replace(body, "ca_file", "server_fingerprint", 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			hosts, err := load(t, s, Options{DevAllowInsecureKeyPermissions: true})

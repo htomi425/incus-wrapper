@@ -23,7 +23,7 @@ type Host struct {
 	UnixSocket     string   `yaml:"unix_socket"`
 	Endpoint       string   `yaml:"endpoint"`
 	DefaultProject string   `yaml:"default_project"`
-	ReadOnly       bool     `yaml:"read_only"`
+	ReadOnly       bool     `yaml:"-"`
 	Tags           []string `yaml:"tags"`
 	TLS            *TLS     `yaml:"tls"`
 }
@@ -46,8 +46,12 @@ func LoadHosts(path string, opts Options) ([]Host, error) {
 	if err != nil {
 		return nil, errors.New("cannot read host configuration")
 	}
+	type hostEntry struct {
+		Host          `yaml:",inline"`
+		ReadOnlyValue yaml.Node `yaml:"read_only"`
+	}
 	var docs []struct {
-		Hosts []*Host `yaml:"hosts"`
+		Hosts []*hostEntry `yaml:"hosts"`
 	}
 	if err := yaml.Load(data, &docs, yaml.WithKnownFields(), yaml.WithAllDocuments()); err != nil || len(docs) != 1 || docs[0].Hosts == nil {
 		return nil, errors.New("expected one YAML document with a hosts list and known fields")
@@ -58,7 +62,12 @@ func LoadHosts(path string, opts Options) ([]Host, error) {
 		if h == nil {
 			return nil, fmt.Errorf("hosts[%d]: null host", i)
 		}
-		hosts[i] = *h
+		if v := h.ReadOnlyValue; v.Kind != 0 {
+			if v.ShortTag() != "!!bool" || v.Decode(&h.ReadOnly) != nil {
+				return nil, fmt.Errorf("hosts[%d]: read_only must be boolean", i)
+			}
+		}
+		hosts[i] = h.Host
 		if strings.TrimSpace(h.ID) == "" || h.ID != strings.TrimSpace(h.ID) || seen[h.ID] {
 			return nil, fmt.Errorf("hosts[%d]: missing, invalid or duplicate id", i)
 		}
