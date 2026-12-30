@@ -184,6 +184,6 @@ func verifyPin(pin string) func(tls.ConnectionState) error {
 				return nil
 			}
 		}
-		return errors.New("Incus certificate fingerprint mismatch")
+		return errors.New("server certificate fingerprint mismatch")
 	}
 }

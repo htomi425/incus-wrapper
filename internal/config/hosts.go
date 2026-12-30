@@ -156,7 +156,7 @@ func credential(path, field string, strictKey, read bool) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("cannot open %s", field)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		return "", fmt.Errorf("%s must reference a regular file", field)

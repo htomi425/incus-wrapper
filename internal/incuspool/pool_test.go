@@ -24,9 +24,9 @@ import (
 func fixture(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/":
-		fmt.Fprint(w, `{"type":"sync","metadata":["/1.0"]}`)
+		_, _ = fmt.Fprint(w, `{"type":"sync","metadata":["/1.0"]}`)
 	case "/1.0":
-		fmt.Fprint(w, `{"type":"sync","metadata":{"api_extensions":["projects"],"auth":"trusted"}}`)
+		_, _ = fmt.Fprint(w, `{"type":"sync","metadata":{"api_extensions":["projects"],"auth":"trusted"}}`)
 	default:
 		http.NotFound(w, r)
 	}
@@ -42,7 +42,9 @@ func TestUnixPool(t *testing.T) {
 		}
 		fixture(w, r)
 	}))
-	srv.Listener.Close()
+	if err := srv.Listener.Close(); err != nil {
+		t.Fatal(err)
+	}
 	l, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatal(err)
@@ -104,7 +106,7 @@ func TestMutualTLS(t *testing.T) {
 		}
 		if denied.Swap(false) {
 			w.WriteHeader(403)
-			fmt.Fprint(w, `{"type":"error","error":"sentinel","error_code":403}`)
+			_, _ = fmt.Fprint(w, `{"type":"error","error":"sentinel","error_code":403}`)
 			return
 		}
 		fixture(w, r)
