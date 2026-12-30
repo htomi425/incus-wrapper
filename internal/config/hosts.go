@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -46,14 +47,18 @@ func LoadHosts(path string, opts Options) ([]Host, error) {
 		return nil, errors.New("cannot read host configuration")
 	}
 	var docs []struct {
-		Hosts []Host `yaml:"hosts"`
+		Hosts []*Host `yaml:"hosts"`
 	}
 	if err := yaml.Load(data, &docs, yaml.WithKnownFields(), yaml.WithAllDocuments()); err != nil || len(docs) != 1 || docs[0].Hosts == nil {
 		return nil, errors.New("expected one YAML document with a hosts list and known fields")
 	}
-	hosts := docs[0].Hosts
+	hosts := make([]Host, len(docs[0].Hosts))
 	seen := make(map[string]bool)
-	for i, h := range hosts {
+	for i, h := range docs[0].Hosts {
+		if h == nil {
+			return nil, fmt.Errorf("hosts[%d]: null host", i)
+		}
+		hosts[i] = *h
 		if strings.TrimSpace(h.ID) == "" || h.ID != strings.TrimSpace(h.ID) || seen[h.ID] {
 			return nil, fmt.Errorf("hosts[%d]: missing, invalid or duplicate id", i)
 		}
@@ -79,6 +84,12 @@ func (h Host) validate(opts Options) error {
 		u, err := url.Parse(h.Endpoint)
 		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 			return errors.New("endpoint must be an HTTPS origin")
+		}
+		if u.Port() != "" || strings.HasSuffix(u.Host, ":") {
+			port, err := strconv.ParseUint(u.Port(), 10, 16)
+			if err != nil || port == 0 {
+				return errors.New("endpoint port must be in 1..65535")
+			}
 		}
 		if h.UnixSocket != "" || h.TLS == nil {
 			return errors.New("tls requires TLS settings and no unix_socket")

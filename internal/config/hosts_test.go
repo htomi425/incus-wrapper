@@ -54,7 +54,7 @@ func load(t *testing.T, body string, opts Options) ([]Host, error) {
 
 func TestHosts(t *testing.T) {
 	body, key := registry(t)
-	for _, s := range []string{body, strings.Replace(body, "ca_file: "+filepath.Join(filepath.Dir(key), "ca.crt"), "server_fingerprint: "+strings.Repeat("ab", 32), 1)} {
+	for _, s := range []string{body, strings.Replace(body, ":8443", ":65535", 1), strings.Replace(body, ":8443", "", 1), strings.Replace(body, "ca_file: "+filepath.Join(filepath.Dir(key), "ca.crt"), "server_fingerprint: "+strings.Repeat("ab", 32), 1)} {
 		hosts, err := load(t, s, Options{})
 		if err != nil {
 			t.Fatal(err)
@@ -96,6 +96,11 @@ func TestKeyPermissions(t *testing.T) {
 func TestInvalidHosts(t *testing.T) {
 	body, key := registry(t)
 	for name, s := range map[string]string{
+		"null":         "hosts: [null]",
+		"mixed null":   local + "  - null\n",
+		"overflow":     strings.Replace(body, ":8443", ":65536", 1),
+		"zero":         strings.Replace(body, ":8443", ":0", 1),
+		"empty port":   strings.Replace(body, ":8443", ":", 1),
 		"empty":        "",
 		"multiple":     local + "---\n" + local,
 		"duplicate":    strings.Replace(body, "id: remote", "id: local", 1),
