@@ -1,0 +1,22 @@
+hosts:
+  - id: local-host
+    display_name: "Example Local Host"
+    mode: standalone            # standalone | cluster
+    transport: unix             # unix (opt-in) | tls
+    unix_socket: "/var/lib/incus/unix.socket"
+    default_project: "default"
+    read_only: true
+    tags: ["local"]
+
+  - id: cluster-main
+    display_name: "Example Cluster"
+    mode: cluster
+    transport: tls
+    endpoint: "https://cluster.example.org:8443"
+    default_project: "default"
+    read_only: true
+    tls:
+      ca_file: "/run/secrets/incus/internal-ca.crt"          # or server_fingerprint
+      client_cert_file: "/run/secrets/incus/cluster-main.crt"
+      client_key_file: "/run/secrets/incus/cluster-main.key"
+    tags: ["example"]

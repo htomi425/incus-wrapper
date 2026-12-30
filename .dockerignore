@@ -1,0 +1,7 @@
+**
+!package.json
+!package-lock.json
+!input.css
+!go.mod
+!cmd/incus-wrapper/*.go
+!cmd/incus-wrapper/*.html

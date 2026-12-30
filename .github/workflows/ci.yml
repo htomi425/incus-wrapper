@@ -1,0 +1,37 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan history for secrets
+        run: docker run --rm -v "$PWD:/src:ro" -w /src zricethezav/gitleaks:latest git --redact --log-opts="--all"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: go test ./...
+      - run: go vet ./...
+      - name: Lint
+        run: docker run --rm -v "$PWD:/src:ro" -w /src golangci/golangci-lint:latest golangci-lint run
+      - name: Build and smoke test as non-root
+        run: |
+          docker build --build-arg VERSION="$GITHUB_SHA" -t incus-wrapper:test .
+          test "$(docker run --rm --entrypoint id incus-wrapper:test -u)" = 65532
+          docker run -d --name wrapper -p 127.0.0.1:8080:8080 incus-wrapper:test
+          trap 'docker rm -f wrapper' EXIT
+          curl -fsS --retry 5 --retry-all-errors http://localhost:8080/api/v1/healthz | grep -F "$GITHUB_SHA"
+          curl -fsS http://localhost:8080/assets/app.css -o /tmp/app.css
+          grep -Fq '.btn-outline' /tmp/app.css

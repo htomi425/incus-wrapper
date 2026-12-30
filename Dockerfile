@@ -1,0 +1,21 @@
+FROM node:lts-alpine AS assets
+WORKDIR /src
+COPY package*.json ./
+RUN npm ci --ignore-scripts
+COPY input.css ./
+COPY cmd/incus-wrapper/*.html cmd/incus-wrapper/
+RUN npm run build
+
+FROM golang:alpine AS build
+WORKDIR /src
+COPY go.mod ./
+COPY cmd/incus-wrapper/*.go cmd/incus-wrapper/*.html cmd/incus-wrapper/
+COPY --from=assets /src/cmd/incus-wrapper/app.css cmd/incus-wrapper/
+ARG VERSION=dev
+RUN go version && CGO_ENABLED=0 go build -trimpath -ldflags="-X main.version=${VERSION}" -o /incus-wrapper ./cmd/incus-wrapper
+
+FROM alpine:latest
+COPY --from=build /incus-wrapper /usr/local/bin/incus-wrapper
+USER 65532:65532
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/incus-wrapper"]
