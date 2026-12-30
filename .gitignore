@@ -1,0 +1,11 @@
+node_modules/
+cmd/incus-wrapper/app.css
+/incus-wrapper
+.env*
+config/*
+!config/*.example.yaml
+*.pem
+*.key
+*.crt
+*.pfx
+secrets/
