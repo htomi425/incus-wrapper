@@ -64,12 +64,12 @@ The owner's assessment going in was: (1) the existing UI is adapted from the LXD
 
 ### 1.4 Stack Decisions
 
-- **Backend: Go single binary** using the official Incus client library (`github.com/lxc/incus/v6/client`) with embedded static assets (`embed.FS`).
+- **Backend: Go single binary** using the official Incus client library at its **latest major version** (currently `github.com/lxc/incus/v7/client`; do not hard-code an older major) with embedded static assets (`embed.FS`).
   - *Why over TypeScript full-stack*: Incus itself is written in Go; reusing the official client avoids reimplementing TLS 1.3 mTLS, event WS decoding, `exec` control frames, and `ETag` handling. A single static binary fits cleanly in `distroless`/`alpine` or as a `systemd` unit with minimal runtime dependencies.
-- **Frontend: Server-rendered HTML (`html/template`) + lightweight JS/TS + Tailwind CSS + daisyUI**.
+- **Frontend: Server-rendered HTML (`html/template`) + lightweight JS/TS + Tailwind CSS + daisyUI**. CSS/JS assets (including `xterm.js`) are **generated/vendored at build time and embedded** in the binary; no CDN or other runtime network dependency, so the UI works offline and under a strict CSP.
   - Keeps custom CSS minimal (matching the owner's usual Tailwind + daisyUI preference), avoids heavy SPA/React runtime overhead, and stays compatible with browser auto-translation (applying `translate="no"` to host IDs, instance names, JSON views, and terminal elements). `xterm.js` is loaded only on the terminal view.
 - **Deployment**: Container image (`distroless` or `alpine`, non-root) and/or `systemd` unit. Supports both local Unix socket hosts (opt-in) and remote HTTPS + mTLS hosts.
-- **Version policy**: Go module dependencies track major/minor ranges with the exact built version logged at startup; CI tooling uses immutable commit SHAs.
+- **Version policy**: Dependencies float to latest (major/minor) with the exact built version logged at startup; fine pinning only where an automated follower (Dependabot/Renovate) proposes updates. CI tooling uses immutable commit SHAs.
 
 ---
 
@@ -131,7 +131,7 @@ The owner's assessment going in was: (1) the existing UI is adapted from the LXD
 
 ### 3.2 Key User Flows
 
-1. **Create instance**: Operator opens wizard → picks host/project/image/profile/limits/network → submits → BFF ensures event WS is active, sends `POST /1.0/instances` → Incus returns `202` → UI redirects/pins progress toast until `status_code == 200` (Success) or `400/401` (Failure/Canceled).
+1. **Create instance**: Operator opens wizard → image source is one of: local image (`source: {type: image, fingerprint}`), or remote image (`source: {type: image, alias, server, protocol: simplestreams|incus, mode: pull}`; wizard offers known remotes plus a custom server URL). The BFF passes this shape through to Incus rather than inventing its own image naming. Flow: operator opens wizard → picks host/project/image/profile/limits/network → submits → BFF ensures event WS is active, sends `POST /1.0/instances` → Incus returns `202` → UI redirects/pins progress toast until `status_code == 200` (Success) or `400/401` (Failure/Canceled).
 2. **Destructive action (delete instance)**: Operator clicks Delete → BFF issues short-lived confirm token bound to `actor`, `host_id`, `action`, and `target` → UI modal displays host/name/state warning and requires typing `<host_id>/<name>` → submit verifies token + typed string on server before calling Incus → audited regardless of outcome.
 3. **Exec / Console session**: Operator opens Terminal → BFF checks RBAC (`operator`/`admin`), creates Incus exec/console op (`wait-for-websocket: true`), stores `metadata.fds` in memory, returns one-time `session_id` → browser connects `wss://<bff>/ws/sessions/<session_id>` → BFF bridges data + control WS channels and logs session start/end.
 
@@ -240,9 +240,10 @@ hosts:
     tags: ["prod"]
 ```
 
-### 5.2 Users & Roles (MVP file/env → Phase 3 OIDC)
+### 5.2 Users & Roles (MVP file/env → Phase 4 OIDC)
 
 - `user`: `id`, `username`, `password_hash` (Argon2id/bcrypt only; never plaintext), `role` (`viewer` | `operator` | `admin`), `allowed_hosts` (optional host ID allowlist), `enabled`.
+- **Sessions**: server-side session store keyed by an opaque random session ID; the cookie carries only that ID (stored hashed server-side). MVP store is in-memory (restart invalidates sessions, acceptable for MVP); the store sits behind an interface so a persistent backend can replace it later. Session records hold `user_id`, `role`, `csrf_token`, `created_at`, `expires_at`.
 - Role matrix:
   - `viewer`: read-only views, operations list, no `exec`, no mutations.
   - `operator`: `viewer` + create/lifecycle/snapshots/exec (configurable whether `delete` is allowed).
@@ -313,7 +314,7 @@ Each task is sized for one small PR in dependency order. All GitHub Actions must
 
 | ID | PR Title | Depends On | Acceptance Criteria |
 | :--- | :--- | :--- | :--- |
-| **T01** | Repo skeleton, `Dockerfile`, and GitHub Actions CI | — | `go test ./...`, `go vet ./...`, lint, and secret scan run on CI; all `uses:` pinned by full commit SHA; non-root `distroless`/`alpine` build succeeds; `config/hosts.example.yaml` has placeholders only. |
+| **T01** | Repo skeleton, `Dockerfile`, and GitHub Actions CI | — | `go test ./...`, `go vet ./...`, lint, and secret scan run on CI; Tailwind/daisyUI assets are generated at build time and embedded (no CDN); Dependabot/Renovate config present as the automated follower for pinned dependencies; all `uses:` pinned by full commit SHA; non-root `distroless`/`alpine` build succeeds; `config/hosts.example.yaml` has placeholders only. |
 | **T02** | Config loader & TLS cert permission validator | T01 | Loads `standalone`/`cluster` and `unix`/`tls` entries; rejects keys looser than `0600` (unless explicit dev flag); never logs key bytes or passphrases; supports `read_only: true`. |
 | **T03** | Incus client pool wrapper & error normalization | T02 | Uses official Go Incus client library; fetches `GET /` (`api_extensions`); maps sync/async/error envelopes; judges state by integer `status_code`; distinguishes `403` and `412`; requires `If-Match` on `PUT`. |
 | **T04** | Event Hub & Operation Tracker | T03 | Subscribes to `/1.0/events?type=operation,logging,lifecycle` before mutations; resyncs ops/resources on reconnect; `/wait` fallback works when WS down; cancel rejected if `may_cancel: false`. |
