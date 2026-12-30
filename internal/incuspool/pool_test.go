@@ -160,7 +160,8 @@ func TestMutualTLS(t *testing.T) {
 	}
 	next := New([]config.Host{host}, config.Options{})
 	defer next.Close()
-	if _, _, err := next.Get(host.ID); err == nil {
-		t.Fatal("accepted loose key")
+	_, _, err = next.Get(host.ID)
+	if !errors.As(err, &e) || e.Code != "incus_credentials" || e.UpstreamStatus != 0 || !strings.Contains(e.Message, "client_key_file") || strings.Contains(e.Message, dir) {
+		t.Fatal("expected a field-specific credential error without a file path")
 	}
 }

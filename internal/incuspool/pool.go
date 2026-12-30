@@ -123,7 +123,7 @@ func (p *Pool) connect(h config.Host) (incus.InstanceServer, []string, error) {
 		}
 		args.TLSClientCert, args.TLSClientKey, args.TLSCA, err = h.TLS.ReadCredentials(p.opts)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, &Error{502, "incus_credentials", err.Error(), 0}
 		}
 		if h.TLS.ServerFingerprint != "" {
 			// Replace CA verification with an exact leaf pin during the handshake.
