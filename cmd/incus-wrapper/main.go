@@ -3,11 +3,14 @@ package main
 import (
 	"embed"
 	"encoding/json"
+	"flag"
 	"html/template"
 	"log"
 	"net/http"
 	"runtime"
 	"time"
+
+	"github.com/htomi425/incus-wrapper/internal/config"
 )
 
 //go:embed index.html app.css
@@ -37,6 +40,20 @@ func handler() http.Handler {
 }
 
 func main() {
+	path := flag.String("hosts", "", "path to external hosts YAML")
+	var opts config.Options
+	flag.BoolVar(&opts.DevAllowInsecureKeyPermissions, "dev-allow-insecure-key-permissions", false, "development only: allow loose client key permissions")
+	flag.Parse()
+	if *path != "" {
+		if opts.DevAllowInsecureKeyPermissions {
+			log.Print("WARNING: development key permission override enabled")
+		}
+		hosts, err := config.LoadHosts(*path, opts)
+		if err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("validated %d configured hosts", len(hosts))
+	}
 	server := &http.Server{
 		Addr: ":8080", Handler: handler(),
 		ReadHeaderTimeout: 5 * time.Second,
