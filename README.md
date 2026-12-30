@@ -35,3 +35,21 @@ Visit http://localhost:8080/ or check /api/v1/healthz. The development
 server listens on all interfaces on port 8080. It has no authentication
 or Incus connection yet. Keep real configuration and keys outside the
 checkout. The [example](config/hosts.example.yaml) is illustrative only.
+
+## Validate a host registry
+
+Pass `-hosts /absolute/path/to/hosts.yaml` to the binary to validate a
+registry at startup. Without this flag the server starts with no hosts.
+Use the [example](config/hosts.example.yaml) as a template. An invalid
+registry stops startup. Only the host count is logged on success.
+
+Use absolute paths. Mount secrets read-only in a private directory (0700)
+accessible to the service user (UID 65532 in the image). Provide a CA file
+or a server certificate SHA-256 fingerprint (64 hex digits). Certificate
+files may be public. Private keys must be readable and mode 0400 or 0600.
+Symlinks are checked against their targets. For development only,
+`-dev-allow-insecure-key-permissions` relaxes the key mode check.
+Keep this flag off in deployment.
+
+This stage checks file accessibility and permissions. Certificate parsing,
+trust verification and daemon connections belong to the client pool (T03).

@@ -8,7 +8,9 @@ RUN npm run build
 
 FROM golang:alpine AS build
 WORKDIR /src
-COPY go.mod ./
+COPY go.mod go.sum ./
+RUN go mod download
+COPY internal/config/*.go internal/config/
 COPY cmd/incus-wrapper/*.go cmd/incus-wrapper/*.html cmd/incus-wrapper/
 COPY --from=assets /src/cmd/incus-wrapper/app.css cmd/incus-wrapper/
 ARG VERSION=dev

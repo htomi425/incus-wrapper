@@ -5,3 +5,5 @@
 !go.mod
 !cmd/incus-wrapper/*.go
 !cmd/incus-wrapper/*.html
+!go.sum
+!internal/config/*.go
