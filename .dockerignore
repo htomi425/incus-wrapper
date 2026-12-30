@@ -7,3 +7,4 @@
 !cmd/incus-wrapper/*.html
 !go.sum
 !internal/config/*.go
+!internal/incuspool/*.go

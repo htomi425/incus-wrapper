@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -126,28 +127,53 @@ func (c TLS) validate(opts Options) error {
 	return checkFile(c.ClientKeyFile, "client_key_file", !opts.DevAllowInsecureKeyPermissions)
 }
 
-// Follow mounted secret symlinks and check the target. The client must
-// recheck permissions on the descriptor it reads when loading key material.
 func checkFile(path, field string, strictKey bool) error {
+	_, err := credential(path, field, strictKey, false)
+	return err
+}
+
+// ReadCredentials rechecks the same descriptors used to read mounted secrets.
+func (c TLS) ReadCredentials(opts Options) (cert, key, ca string, err error) {
+	cert, err = credential(c.ClientCertFile, "client_cert_file", false, true)
+	if err != nil {
+		return "", "", "", err
+	}
+	if c.CAFile != "" {
+		ca, err = credential(c.CAFile, "ca_file", false, true)
+		if err != nil {
+			return "", "", "", err
+		}
+	}
+	key, err = credential(c.ClientKeyFile, "client_key_file", !opts.DevAllowInsecureKeyPermissions, true)
+	return
+}
+
+func credential(path, field string, strictKey, read bool) (string, error) {
 	if !filepath.IsAbs(path) {
-		return fmt.Errorf("%s must be an absolute path", field)
+		return "", fmt.Errorf("%s must be an absolute path", field)
 	}
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return fmt.Errorf("cannot open %s", field)
+		return "", fmt.Errorf("cannot open %s", field)
 	}
+	defer f.Close()
 	info, err := f.Stat()
-	if closeErr := f.Close(); closeErr != nil {
-		return fmt.Errorf("cannot close %s", field)
-	}
 	if err != nil || !info.Mode().IsRegular() {
-		return fmt.Errorf("%s must reference a regular file", field)
+		return "", fmt.Errorf("%s must reference a regular file", field)
 	}
 	if strictKey && info.Mode()&^0600 != 0 {
-		return errors.New("client_key_file permissions must be 0600 or stricter")
+		return "", errors.New("client_key_file permissions must be 0600 or stricter")
 	}
 	if info.Mode().Perm()&0444 == 0 {
-		return fmt.Errorf("%s is not readable", field)
+		return "", fmt.Errorf("%s is not readable", field)
 	}
-	return nil
+	if !read {
+		return "", nil
+	}
+	const limit = 1 << 20
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || len(data) == 0 || len(data) > limit {
+		return "", fmt.Errorf("cannot read %s", field)
+	}
+	return string(data), nil
 }

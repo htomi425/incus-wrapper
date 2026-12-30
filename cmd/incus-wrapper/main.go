@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/htomi425/incus-wrapper/internal/config"
+	"github.com/htomi425/incus-wrapper/internal/incuspool"
 )
 
 //go:embed index.html app.css
@@ -40,6 +41,12 @@ func handler() http.Handler {
 }
 
 func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
 	path := flag.String("hosts", "", "path to external hosts YAML")
 	var opts config.Options
 	flag.BoolVar(&opts.DevAllowInsecureKeyPermissions, "dev-allow-insecure-key-permissions", false, "development only: allow loose client key permissions")
@@ -50,9 +57,21 @@ func main() {
 		}
 		hosts, err := config.LoadHosts(*path, opts)
 		if err != nil {
-			log.Fatal(err)
+			return err
 		}
 		log.Printf("validated %d configured hosts", len(hosts))
+		pool := incuspool.New(hosts, opts)
+		defer pool.Close()
+		for i, h := range hosts {
+			go func() {
+				_, extensions, err := pool.Get(h.ID)
+				if err != nil {
+					log.Printf("hosts[%d]: %v", i, err)
+					return
+				}
+				log.Printf("hosts[%d]: %d API extensions", i, len(extensions))
+			}()
+		}
 	}
 	server := &http.Server{
 		Addr: ":8080", Handler: handler(),
@@ -61,5 +80,5 @@ func main() {
 		IdleTimeout:       90 * time.Second,
 	}
 	log.Printf("incus-wrapper %s (%s) listening on %s", version, runtime.Version(), server.Addr)
-	log.Fatal(server.ListenAndServe())
+	return server.ListenAndServe()
 }
