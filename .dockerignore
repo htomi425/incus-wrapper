@@ -10,3 +10,4 @@
 !internal/incuspool/*.go
 !internal/auth/*.go
 !cmd/incus-wrapper/*.js
+!internal/httpapi/*.go

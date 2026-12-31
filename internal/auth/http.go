@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/htomi425/incus-wrapper/internal/httpapi"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -44,7 +45,7 @@ func send(w http.ResponseWriter, status int, v any) {
 	}
 }
 func reject(w http.ResponseWriter, status int, code string) {
-	send(w, status, map[string]any{"error": map[string]string{"code": code, "message": http.StatusText(status), "request_id": token()}})
+	httpapi.Reject(w, status, code)
 }
 
 func cookie(w http.ResponseWriter, name, value string, seconds int) {
@@ -114,6 +115,7 @@ func (s *Service) Handler(next http.Handler, page *template.Template) http.Handl
 		private.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), sessionKey{}, sess)))
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		httpapi.RequestID(w)
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
