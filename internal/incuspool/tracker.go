@@ -36,6 +36,7 @@ func (h *Hub) recordLocked(op api.Operation) {
 		return
 	}
 	state := Operation{op.ID, op.StatusCode, op.MayCancel && !op.StatusCode.IsFinal(), op.UpdatedAt}
+	h.noteChangeLocked(op.ID)
 	h.ops[op.ID] = state
 	if state.StatusCode.IsFinal() {
 		h.recent = append(h.recent, op.ID)
@@ -47,6 +48,7 @@ func (h *Hub) recordLocked(op api.Operation) {
 				}
 				m.evicted[oldest] = h.ops[oldest]
 			}
+			h.noteChangeLocked(oldest)
 			delete(h.ops, oldest)
 			h.recent = h.recent[1:]
 		}
@@ -81,7 +83,10 @@ func (h *Hub) wait(id string) {
 		<-h.slots
 		h.mu.Lock()
 		sameStream := generation == h.generation
-		if err == nil && (sameStream || op.StatusCode.IsFinal()) {
+		// A wait can only update a still-tracked operation. In particular, a
+		// completion evicted during the request must never be recreated.
+		_, tracked := h.ops[id]
+		if tracked && err == nil && op.ID == id && (sameStream || op.StatusCode.IsFinal()) {
 			h.recordLocked(*op)
 		}
 		if sameStream && api.StatusErrorCheck(err, 404) {
@@ -109,6 +114,46 @@ func (h *Hub) removeOperationLocked(id string) {
 	if !ok || current.StatusCode.IsFinal() {
 		return
 	}
+	h.noteChangeLocked(id)
 	delete(h.ops, id)
 	h.publishLocked(Event{Type: api.EventTypeOperation, Timestamp: time.Now(), Payload: Removal{ID: id, Removed: true, Outcome: "unknown"}})
+}
+
+// Track changes independently of the bounded display history. Snapshot results
+// cannot overwrite newer events, wait results, removals or evictions.
+func (h *Hub) noteChangeLocked(id string) {
+	if h.snapshotChanges != nil {
+		h.snapshotChanges[id] = true
+	}
+}
+
+func (h *Hub) refreshOperations() {
+	h.mu.Lock()
+	h.snapshotChanges = make(map[string]bool)
+	missing := make(map[string]bool)
+	for id, op := range h.ops {
+		if !op.StatusCode.IsFinal() {
+			missing[id] = true
+		}
+	}
+	h.mu.Unlock()
+
+	ops, err := h.server.GetOperations()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	defer func() { h.snapshotChanges = nil }()
+	if err != nil {
+		return
+	}
+	for _, op := range ops {
+		delete(missing, op.ID)
+		if !h.snapshotChanges[op.ID] {
+			h.recordLocked(op)
+		}
+	}
+	for id := range missing {
+		if _, ok := h.ops[id]; ok {
+			h.fallbackLocked(id)
+		}
+	}
 }

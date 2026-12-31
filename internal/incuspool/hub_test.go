@@ -295,3 +295,47 @@ func TestStalePollThenRemoval(t *testing.T) {
 		t.Fatalf("unexpected payload: %#v", e.Payload)
 	}
 }
+
+// Model completion and eviction while an earlier HTTP response is in flight.
+type delayedResponse struct {
+	incus.InstanceServer
+	hub *Hub
+}
+
+func (s delayedResponse) evict() {
+	s.hub.record(api.Operation{ID: "a", StatusCode: api.Success})
+	for i := range 100 {
+		s.hub.record(api.Operation{ID: fmt.Sprint(i), StatusCode: api.Success})
+	}
+}
+
+func (s delayedResponse) GetOperations() ([]api.Operation, error) {
+	s.evict()
+	return []api.Operation{{ID: "a", StatusCode: api.Running}}, nil
+}
+
+func (s delayedResponse) GetOperationWait(id string, timeout int) (*api.Operation, string, error) {
+	s.evict()
+	return &api.Operation{ID: id, StatusCode: api.Running}, "", nil
+}
+
+func TestEvictedCompletionCannotBeResurrected(t *testing.T) {
+	for _, kind := range []string{"snapshot", "wait"} {
+		t.Run(kind, func(t *testing.T) {
+			h := &Hub{
+				ctx: t.Context(), online: true, ops: map[string]Operation{"a": {ID: "a", StatusCode: api.Running}},
+				slots: make(chan struct{}, 1), waiting: map[string]bool{},
+			}
+			h.server = delayedResponse{hub: h}
+			if kind == "snapshot" {
+				h.refreshOperations()
+			} else {
+				h.waiting["a"] = true
+				h.wait("a")
+			}
+			if _, ok := h.ops["a"]; ok || len(h.ops) != 100 || h.waiting["a"] || h.snapshotChanges != nil {
+				t.Fatal("stale response restored an evicted operation or left tracking state")
+			}
+		})
+	}
+}

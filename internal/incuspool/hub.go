@@ -32,12 +32,14 @@ type Operation struct {
 
 // Hub owns the event stream for one host and its configured project.
 type Hub struct {
-	host    string
-	server  incus.InstanceServer
-	ctx     context.Context
-	stop    context.CancelFunc
-	done    chan struct{}
-	workers sync.WaitGroup
+	// A session joins its resync before reconnecting, so only one list request can be outstanding.
+	snapshotChanges map[string]bool
+	host            string
+	server          incus.InstanceServer
+	ctx             context.Context
+	stop            context.CancelFunc
+	done            chan struct{}
+	workers         sync.WaitGroup
 
 	mu         sync.Mutex
 	online     bool
@@ -219,27 +221,7 @@ func (h *Hub) receive(e api.Event) {
 // Refresh list data after the socket is established. Incus does not replay
 // missed events. Restricted certificates may only allow some resource kinds.
 func (h *Hub) resync(ctx context.Context) {
-	// Only reconcile operations already present before this snapshot began.
-	missing := make(map[string]bool)
-	for _, op := range h.Operations() {
-		if !op.StatusCode.IsFinal() {
-			missing[op.ID] = true
-		}
-	}
-	ops, err := h.server.GetOperations()
-	if err == nil {
-		for _, op := range ops {
-			delete(missing, op.ID)
-			h.record(op)
-		}
-		h.mu.Lock()
-		for id := range missing {
-			if _, ok := h.ops[id]; ok {
-				h.fallbackLocked(id)
-			}
-		}
-		h.mu.Unlock()
-	}
+	h.refreshOperations()
 	lists := map[string]func() ([]string, error){
 		"instances":     func() ([]string, error) { return h.server.GetInstanceNames(api.InstanceTypeAny) },
 		"profiles":      h.server.GetProfileNames,
