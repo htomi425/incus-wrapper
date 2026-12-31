@@ -66,7 +66,7 @@ func csrf(r *http.Request, want string) bool {
 	values := r.Header.Values("X-CSRF-Token")
 	return len(values) == 1 && len(want) == 43 && subtle.ConstantTimeCompare([]byte(values[0]), []byte(want)) == 1
 }
-func (s *Service) originOK(r *http.Request) bool {
+func (s *Service) OriginOK(r *http.Request) bool {
 	origins := r.Header.Values("Origin")
 	return len(origins) == 1 && origins[0] != "" && origins[0] == s.opts.PublicOrigin
 }
@@ -107,12 +107,12 @@ func (s *Service) Handler(next http.Handler, page *template.Template) http.Handl
 			return
 		}
 		identify(r, sess.User)
-		if strings.HasPrefix(r.URL.Path, "/ws/") && !s.originOK(r) {
+		if strings.HasPrefix(r.URL.Path, "/ws/") && !s.OriginOK(r) {
 			reject(w, r, 403, "origin_denied")
 			return
 		}
 		if r.Method != "GET" && r.Method != "HEAD" && r.Method != "OPTIONS" {
-			if !csrf(r, sess.CSRF) || (len(r.Header.Values("Origin")) > 0 && !s.originOK(r)) {
+			if !csrf(r, sess.CSRF) || (len(r.Header.Values("Origin")) > 0 && !s.OriginOK(r)) {
 				reject(w, r, 403, "csrf_denied")
 				return
 			}
@@ -122,7 +122,7 @@ func (s *Service) Handler(next http.Handler, page *template.Template) http.Handl
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		httpapi.RequestID(w)
 		if rec := audit.From(r); rec != nil {
-			if ip, ok := s.clientIP(r); ok {
+			if ip, ok := s.ClientIP(r); ok {
 				rec.ClientIP = ip.String()
 			}
 		}
@@ -140,11 +140,11 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		reject(w, r, 503, "login_unavailable")
 		return
 	}
-	if !s.originOK(r) || !csrf(r, readCookie(r, loginCookie)) {
+	if !s.OriginOK(r) || !csrf(r, readCookie(r, loginCookie)) {
 		reject(w, r, 403, "csrf_denied")
 		return
 	}
-	ip, ok := s.clientIP(r)
+	ip, ok := s.ClientIP(r)
 	if !ok {
 		reject(w, r, 403, "invalid_peer")
 		return
@@ -203,4 +203,10 @@ func identify(r *http.Request, u User) {
 		rec.Actor = u.ID
 		rec.Role = string(u.Role)
 	}
+}
+
+// Revalidate checks expiry and logout even after HTTP authentication completed.
+func (s *Service) Revalidate(r *http.Request) (User, bool) {
+	sess, ok := s.store.lookup(readCookie(r, sessionCookie), s.now())
+	return sess.User, ok
 }

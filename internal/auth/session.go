@@ -74,7 +74,7 @@ type window struct {
 
 // The dedicated proxy must overwrite X-Real-IP. Reject ambiguity rather
 // than pooling all users into one quota when the proxy is misconfigured.
-func (s *Service) clientIP(r *http.Request) (netip.Addr, bool) {
+func (s *Service) ClientIP(r *http.Request) (netip.Addr, bool) {
 	peer, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {
 		return netip.Addr{}, false

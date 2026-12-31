@@ -229,13 +229,13 @@ func TestTrustedProxy(t *testing.T) {
 	r := httptest.NewRequest("POST", loginPath, nil)
 	r.RemoteAddr = "192.0.2.2:1234"
 	r.Header.Set("X-Real-IP", "192.0.2.3")
-	if ip, ok := s.clientIP(r); !ok || ip.String() != "192.0.2.2" {
+	if ip, ok := s.ClientIP(r); !ok || ip.String() != "192.0.2.2" {
 		t.Fatal("trusted unsolicited header")
 	}
 	s.opts.TrustedProxy = netip.MustParseAddr("192.0.2.2")
 	for _, client := range []string{"192.0.2.3", "192.0.2.4"} {
 		r.Header.Set("X-Real-IP", client)
-		ip, ok := s.clientIP(r)
+		ip, ok := s.ClientIP(r)
 		if !ok || ip.String() != client {
 			t.Fatal("client address lost")
 		}
@@ -249,16 +249,16 @@ func TestTrustedProxy(t *testing.T) {
 		}
 	}
 	r.Header.Add("X-Real-IP", "192.0.2.5")
-	if _, ok := s.clientIP(r); ok {
+	if _, ok := s.ClientIP(r); ok {
 		t.Fatal("duplicate accepted")
 	}
 	r.Header.Del("X-Real-IP")
-	if _, ok := s.clientIP(r); ok {
+	if _, ok := s.ClientIP(r); ok {
 		t.Fatal("missing address accepted")
 	}
 	r.RemoteAddr = "192.0.2.6:1234"
 	r.Header.Set("X-Real-IP", "192.0.2.3")
-	if _, ok := s.clientIP(r); ok {
+	if _, ok := s.ClientIP(r); ok {
 		t.Fatal("wrong peer accepted")
 	}
 }

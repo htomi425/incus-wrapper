@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/htomi425/incus-wrapper/internal/config"
@@ -61,7 +60,7 @@ type Pool struct {
 }
 
 type entry struct {
-	mu         sync.Mutex
+	gate       chan struct{}
 	host       config.Host
 	hubs       map[string]*Hub
 	server     incus.InstanceServer
@@ -73,15 +72,32 @@ func New(hosts []config.Host, opts config.Options) *Pool {
 	p := &Pool{ctx: ctx, cancel: cancel, hosts: make(map[string]*entry), opts: opts}
 	for _, h := range hosts {
 		h.Tags = slices.Clone(h.Tags)
-		p.hosts[h.ID] = &entry{host: h}
+		p.hosts[h.ID] = &entry{host: h, gate: make(chan struct{}, 1)}
 	}
 	return p
 }
 
+// Initialization includes network I/O. A queued caller must be able to
+// leave without waiting for the preceding attempt or starting another one.
+func (e *entry) lock(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case e.gate <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			e.unlock()
+			return err
+		}
+		return nil
+	}
+}
+
+func (e *entry) unlock() { <-e.gate }
+
 func (p *Pool) Close() {
 	p.cancel()
 	for _, e := range p.hosts {
-		e.mu.Lock()
+		e.gate <- struct{}{}
 		for _, hub := range e.hubs {
 			hub.Close()
 		}
@@ -89,24 +105,30 @@ func (p *Pool) Close() {
 			e.server.Disconnect()
 			e.server = nil
 		}
-		e.mu.Unlock()
+		e.unlock()
 	}
 }
 
 // Get retries failed initialization and isolates project selection per caller.
 // The pool owns Disconnect. Callers must not disconnect the returned view.
 func (p *Pool) Get(id string) (incus.InstanceServer, []string, error) {
+	return p.get(p.ctx, id)
+}
+
+func (p *Pool) get(ctx context.Context, id string) (incus.InstanceServer, []string, error) {
 	e := p.hosts[id]
 	if e == nil {
 		return nil, nil, &Error{404, "unknown_host", "Unknown host", 0}
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	if err := e.lock(ctx); err != nil {
+		return nil, nil, err
+	}
+	defer e.unlock()
 	if err := p.ctx.Err(); err != nil {
 		return nil, nil, err
 	}
 	if e.server == nil {
-		server, extensions, err := p.connect(e.host)
+		server, extensions, err := p.connect(ctx, e.host)
 		if err != nil {
 			return nil, nil, Normalize(err)
 		}
@@ -115,14 +137,14 @@ func (p *Pool) Get(id string) (incus.InstanceServer, []string, error) {
 	return e.server.UseProject(e.host.DefaultProject), slices.Clone(e.extensions), nil
 }
 
-func (p *Pool) connect(h config.Host) (incus.InstanceServer, []string, error) {
+func (p *Pool) connect(ctx context.Context, h config.Host) (incus.InstanceServer, []string, error) {
 	client := &http.Client{Timeout: 15 * time.Second}
 	args := &incus.ConnectionArgs{HTTPClient: client, SkipGetServer: true, SkipGetEvents: true, MaxResponseSize: 16 << 20}
 	var server incus.InstanceServer
 	var err error
 	switch h.Transport {
 	case "unix":
-		server, err = incus.ConnectIncusUnixWithContext(p.ctx, h.UnixSocket, args)
+		server, err = incus.ConnectIncusUnixWithContext(ctx, h.UnixSocket, args)
 	case "tls":
 		if h.TLS == nil || (h.TLS.CAFile == "") == (h.TLS.ServerFingerprint == "") {
 			return nil, nil, errors.New("invalid TLS trust settings")
@@ -135,7 +157,7 @@ func (p *Pool) connect(h config.Host) (incus.InstanceServer, []string, error) {
 			// Replace CA verification with an exact leaf pin during the handshake.
 			args.InsecureSkipVerify = true
 		}
-		server, err = incus.ConnectIncusWithContext(p.ctx, strings.TrimSuffix(h.Endpoint, "/"), args)
+		server, err = incus.ConnectIncusWithContext(ctx, strings.TrimSuffix(h.Endpoint, "/"), args)
 	default:
 		return nil, nil, errors.New("invalid transport")
 	}
@@ -179,7 +201,21 @@ func (p *Pool) connect(h config.Host) (incus.InstanceServer, []string, error) {
 		server.Disconnect()
 		return nil, nil, api.StatusErrorf(http.StatusForbidden, "untrusted client")
 	}
-	return server, info.APIExtensions, nil
+	// Retain the discovery cache, but never cache the initiating session's context.
+	shared, err := clientContext(server, p.ctx)
+	if err != nil {
+		server.Disconnect()
+		return nil, nil, err
+	}
+	return shared, info.APIExtensions, nil
+}
+
+func clientContext(server incus.InstanceServer, ctx context.Context) (incus.InstanceServer, error) {
+	client, ok := server.(*incus.ProtocolIncus)
+	if !ok {
+		return nil, errors.New("unsupported Incus client")
+	}
+	return client.WithContext(ctx), nil
 }
 
 func verifyPin(pin string) func(tls.ConnectionState) error {
@@ -202,7 +238,21 @@ func (p *Pool) Hub(id string) (*Hub, error) {
 // ProjectHub keeps event delivery and /wait scoped to the same project as
 // the mutation. Only allocate additional streams for existing projects.
 func (p *Pool) ProjectHub(id, project string) (*Hub, error) {
-	server, _, err := p.Get(id)
+	return p.projectHub(p.ctx, id, project)
+}
+
+// ProjectHubContext limits discovery and project validation to the caller's
+// lifetime. The pool still owns the cached client and subscription.
+func (p *Pool) ProjectHubContext(ctx context.Context, id, project string) (*Hub, error) {
+	lookup, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(p.ctx, cancel)
+	defer stop()
+	return p.projectHub(lookup, id, project)
+}
+
+func (p *Pool) projectHub(ctx context.Context, id, project string) (*Hub, error) {
+	server, _, err := p.get(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -211,20 +261,28 @@ func (p *Pool) ProjectHub(id, project string) (*Hub, error) {
 		project = info.DefaultProject
 	}
 	e := p.hosts[id]
-	e.mu.Lock()
+	if err := e.lock(ctx); err != nil {
+		return nil, err
+	}
 	cached := e.hubs[project]
-	e.mu.Unlock()
+	e.unlock()
 	if cached != nil {
 		return cached, nil
 	}
 	if project != info.DefaultProject {
-		if _, _, err := server.GetProject(project); err != nil {
+		probe, err := clientContext(server, ctx)
+		if err != nil {
+			return nil, err
+		}
+		if _, _, err := probe.GetProject(project); err != nil {
 			return nil, Normalize(err)
 		}
 		server = server.UseProject(project)
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	if err := e.lock(ctx); err != nil {
+		return nil, err
+	}
+	defer e.unlock()
 	if err := p.ctx.Err(); err != nil {
 		return nil, err
 	}

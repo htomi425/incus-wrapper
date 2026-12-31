@@ -158,3 +158,26 @@ Each actor can hold up to 32 unused confirmations (4096 total).
 After a failed audit write the logger refuses further writes, which blocks
 guarded changes. Repair or rotate the output before restarting. A log file
 must be readable and writable by the service and end at a line boundary.
+
+### Exec and serial console
+
+Operators and admins can POST JSON `{"type":"exec"}` or `{"type":"console"}`
+to `/api/v1/hosts/{host}/instances/{name}/exec-session?project=lab` with
+their session cookie and CSRF header. Omitting the project selects the
+host default. Both modes require a writable host. Exchange the returned
+`data.session_id` once within 30 seconds (see `data.expires_at`) at
+`/ws/sessions/{id}` over WSS, with the same user and configured Origin.
+The immutable ticket selects the entire target. No query overrides are
+accepted. Exclude this path from reverse proxy access logs and enable WS
+upgrade forwarding.
+
+The server starts the Incus operation after upgrade and reauthorization.
+Exec opens an interactive `/bin/sh` (VMs need incus-agent). Console attaches
+to the serial console without forcing a takeover. PTY traffic is binary.
+Send text `{"type":"resize","cols":120,"rows":32}` or `{"type":"close"}`
+for control. Request a fresh ticket to reconnect.
+
+`-max-ws-sessions-per-user` defaults to 4 including pending tickets.
+`-ws-idle-timeout` defaults to 30m of inactivity from the browser.
+Access is checked every 30 seconds while connected. Audit entries pair
+session start and end by request ID and omit terminal contents and tokens.

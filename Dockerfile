@@ -13,6 +13,7 @@ RUN go mod download
 COPY internal/httpapi/*.go internal/httpapi/
 COPY internal/audit/*.go internal/audit/
 COPY internal/guard/*.go internal/guard/
+COPY internal/terminal/*.go internal/terminal/
 COPY internal/auth/*.go internal/auth/
 COPY internal/config/*.go internal/config/
 COPY internal/incuspool/*.go internal/incuspool/
