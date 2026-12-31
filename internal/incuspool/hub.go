@@ -179,6 +179,12 @@ func (h *Hub) session(conn *websocket.Conn) {
 		if err := conn.ReadJSON(&event); err != nil {
 			break
 		}
+		if event.Project != "" {
+			info, err := h.server.GetConnectionInfo()
+			if err != nil || event.Project != info.Project {
+				continue
+			}
+		}
 		h.receive(event)
 	}
 	cancel()

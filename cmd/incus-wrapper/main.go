@@ -25,19 +25,14 @@ import (
 	"github.com/htomi425/incus-wrapper/internal/incuspool"
 )
 
-//go:embed index.html login.html auth.js app.css
+//go:embed index.html login.html dashboard.html dashboard.js auth.js app.css
 var assets embed.FS
 
 var version = "dev"
 
 func handler(access *auth.Service, pool *incuspool.Pool, logger *audit.Logger, ttl time.Duration, terminals *terminal.Service) http.Handler {
-	page := template.Must(template.ParseFS(assets, "index.html"))
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		if err := page.Execute(w, access.Configured()); err != nil {
-			log.Print(err)
-		}
-	})
+	registerDashboard(mux, access, pool, logger)
 	mux.HandleFunc("GET /assets/app.css", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, assets, "app.css")
 	})

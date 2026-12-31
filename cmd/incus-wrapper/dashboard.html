@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{if .Instance.Name}}{{.Instance.Name}}{{else if .Host}}{{.Host}}{{else}}Hosts{{end}} · Incus</title>
+<link rel="stylesheet" href="/assets/app.css">
+<script defer src="/assets/auth.js"></script>
+<script defer src="/assets/dashboard.js"></script>
+</head>
+<body class="console">
+<svg class="hidden" aria-hidden="true">
+<symbol id="server" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h1m9 0h.1m2 0h.1M6 17.5h1m9 0h.1m2 0h.1"/></symbol>
+<symbol id="screen" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></symbol>
+<symbol id="warning" viewBox="0 0 24 24"><path d="M10 4Q12 1 14 4L22 19Q23 21 20 21H4Q1 21 2 19ZM12 9v5m0 3v.2"/></symbol>
+<symbol id="pulse" viewBox="0 0 24 24"><path d="M1 12h5l4-9 5 18 3-9h5"/></symbol>
+<symbol id="refresh" viewBox="0 0 24 24"><path d="M21 4v6h-6M21 10a9 9 0 1 0-1 7"/></symbol>
+<symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+</svg>
+<header><nav class="wrap flex items-center gap-5" aria-label="Main">
+<a class="brand" href="/" translate="no"><svg width="32" height="32" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true"><path d="m16 1 15 7-15 7L1 8zm-10 13 10 5 10-5 5 2-15 7-15-7zm0 8 10 5 10-5 5 2-15 7-15-7z"/></svg>Incus</a>
+<a class="tablink" href="/">Hosts</a>
+<div class="ml-auto text-sm text-slate-600 hidden sm:block"><span translate="no">{{.User.Username}}</span> · {{.User.Role}}</div>
+<button class="btn btn-ghost" id="logout">Sign out</button>
+</nav></header>
+<main class="wrap py-9">
+<p role="alert" class="text-red-700"></p>
+{{if .Problem}}
+<h1>Resource unavailable</h1><p class="my-5">{{.Problem}}</p><a href="/">Back to hosts</a>
+{{else if eq .Screen "Hosts"}}
+<div class="bar"><h1>Hosts</h1>{{template "refresh"}}</div>
+<section class="panel grid grid-cols-2 md:grid-cols-4 my-7 py-5" aria-label="Host summary">
+<div class="metric"><svg><use href="#server"/></svg><div><strong>{{len .Hosts}}</strong>Total hosts</div></div>
+<div class="metric"><svg><use href="#screen"/></svg><div><strong>{{.Online}}</strong>Online</div></div>
+<div class="metric"><svg><use href="#warning"/></svg><div><strong>{{sub (len .Hosts) .Online}}</strong>Unavailable</div></div>
+<div class="metric"><svg><use href="#pulse"/></svg><div><strong>{{.Active}}</strong>Active operations</div></div>
+</section>
+<div class="bar"><h2>Host inventory</h2>{{template "search" "hosts"}}</div>
+<div class="panel overflow-x-auto"><table class="table"><thead><tr><th>Host</th><th>Mode</th><th>Status</th><th>Version</th><th>Operations</th><th>Instances</th></tr></thead>
+<tbody>{{range .Hosts}}
+<tr data-search="{{.Name}} {{.ID}} {{.Mode}} {{.Health}}">
+<td><div class="flex items-center gap-4"><svg class="text-violet-600"><use href="#server"/></svg><div translate="no"><b>{{.Name}}</b><code>{{.ID}}</code></div></div></td>
+<td><span class="capitalize">{{.Mode}}</span>{{if .ReadOnly}} <span class="badge badge-sm">Read only</span>{{end}}</td>
+<td><span class="dot" data-state="{{.Health}}"></span>{{.Health}}</td>
+{{if eq .Health "Online"}}
+<td translate="no">{{or .Version "—"}}</td>
+<td><a href="/hosts/{{segment .ID}}/operations">{{.Active}} active</a></td>
+<td><a href="/hosts/{{segment .ID}}/instances">View instances <span aria-hidden="true">›</span></a></td>
+{{else}}<td>—</td><td>—</td><td>—</td>{{end}}</tr>
+{{else}}<tr><td colspan="6">No hosts available for this account.</td></tr>{{end}}</tbody></table></div>
+{{else}}
+{{$base:=printf "/hosts/%s" (segment .Host)}}
+<div class="bar">
+<div class="flex gap-3 items-center"><a href="/">Hosts</a> / <b translate="no">{{.Host}}</b></div>
+<form method="get"><label>Project <select name="project" class="select w-auto" translate="no">{{range .Projects}}<option {{if eq . $.Project}}selected{{end}}>{{.}}</option>{{end}}</select></label> <button class="btn btn-outline">Switch</button></form>
+</div>
+<nav class="flex gap-6 mb-7 border-b border-slate-200">
+<a class="section" {{if ne .Screen "operations"}}aria-current="page"{{end}} href="{{$base}}/instances?project={{.Project}}">Instances</a>
+<a class="section" {{if eq .Screen "operations"}}aria-current="page"{{end}} href="{{$base}}/operations?project={{.Project}}">Operations</a>
+</nav>
+{{if eq .Screen "instances"}}
+<div class="bar"><h1>Instances</h1>{{template "refresh"}}</div>
+<div class="bar">{{template "search" "instances"}}
+<select class="select w-auto" aria-label="Status" id="status"><option value="">All statuses</option><option>Running</option><option>Stopped</option><option>Frozen</option><option>Error</option></select>
+<select class="select w-auto" aria-label="Type" id="kind"><option value="">All types</option><option value="container">Container</option><option value="virtual-machine">Virtual machine</option></select></div>
+<div class="panel overflow-x-auto"><table class="table"><thead><tr><th>Name</th><th>Type</th><th>Status</th>{{if .Cluster}}<th>Member</th>{{end}}<th>CPU limit</th><th>Memory limit</th></tr></thead>
+<tbody>{{range .Instances}}
+<tr data-search="{{.Name}} {{.Member}}" data-kind="{{.Kind}}" data-status="{{.Status}}">
+<td><a translate="no" href="{{$base}}/instances/{{segment .Name}}?project={{$.Project}}">{{.Name}}</a></td><td>{{.Kind}}</td><td><span class="dot" data-state="{{.Status}}"></span>{{.Status}}</td>{{if $.Cluster}}<td translate="no">{{.Member}}</td>{{end}}<td>{{or .CPU "—"}}</td><td>{{or .Memory "—"}}</td></tr>
+{{else}}<tr><td colspan="6">No instances in this project.</td></tr>{{end}}</tbody></table></div>
+{{else if eq .Screen "operations"}}
+<div class="bar"><h1>Operations</h1><span class="text-sm" id="live" role="status">Connecting…</span>{{template "refresh"}}</div>
+<div id="feed" data-host="{{.Host}}" data-project="{{.Project}}">
+<div class="panel overflow-x-auto"><table class="table"><thead><tr><th>Operation</th><th>Status</th><th>Progress</th><th>Updated (UTC)</th><th>Action</th></tr></thead>
+<tbody>{{range .Operations}}
+<tr><td>{{or .Description "Operation"}}<code translate="no">{{.ID}}</code></td>
+<td>{{.Status}} <span class="badge" translate="no">{{printf "%d" .Code}}</span></td>
+<td>{{if .Progress}}<progress class="progress progress-primary w-24" value="{{.Progress}}" max="100"></progress> {{.Progress}}%{{else if not .Code.IsFinal}}<progress class="progress progress-primary w-24" aria-label="In progress"></progress>{{else}}—{{end}}</td>
+<td translate="no">{{.Updated.UTC.Format "Jan 02 15:04:05"}}</td>
+<td>{{if and $.Writable .MayCancel}}<button class="btn btn-sm btn-outline" data-cancel="{{.ID}}">Cancel</button>{{else}}—{{end}}</td></tr>
+{{else}}<tr><td colspan="5">No current or recent operations.</td></tr>{{end}}</tbody></table></div></div>
+<h2 class="my-6">Event log</h2><ol class="panel p-5 font-mono text-sm" translate="no" id="events"><li>Waiting for events…</li></ol>
+{{else}}
+<div class="bar"><h1 translate="no">{{.Instance.Name}}</h1>{{template "refresh"}}</div>
+{{with .Instance}}
+<dl class="panel grid sm:grid-cols-2 md:grid-cols-3 gap-7 p-7">
+<div><dt>Status</dt><dd><span class="dot" data-state="{{.Status}}"></span>{{.Status}}</dd></div>
+<div><dt>Type</dt><dd>{{.Kind}}</dd></div><div><dt>Architecture</dt><dd translate="no">{{.Architecture}}</dd></div>
+<div><dt>CPU limit</dt><dd>{{or .CPU "Not set"}}</dd></div><div><dt>Memory limit</dt><dd>{{or .Memory "Not set"}}</dd></div>
+<div><dt>Devices</dt><dd>{{.Devices}}</dd></div>
+{{if $.Cluster}}<div><dt>Cluster member</dt><dd translate="no">{{.Member}}</dd></div>{{end}}
+<div><dt>Profiles</dt><dd translate="no">{{range .Profiles}}{{.}} {{else}}—{{end}}</dd></div></dl>
+{{end}}
+{{end}}
+{{end}}
+<p id="empty" class="py-5" hidden>No matching results.</p>
+</main></body></html>
+{{define "refresh"}}<button class="btn btn-outline refresh"><svg><use href="#refresh"/></svg>Refresh</button>{{end}}
+{{define "search"}}<label class="input"><svg><use href="#search"/></svg><input type="search" aria-label="Search {{.}}" placeholder="Search {{.}}…" id="search-box"></label>{{end}}

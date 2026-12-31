@@ -1,19 +1,9 @@
 <!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Incus Wrapper</title>
-  <link rel="stylesheet" href="/assets/app.css">
-  {{if .}}<script src="/assets/auth.js" defer></script>{{end}}
-</head>
-<body>
-  <main class="mx-auto max-w-2xl px-6 py-16">
-    <h1 class="text-3xl font-bold">Incus Wrapper</h1>
-    <p class="my-4">The web server is running. Host management is still in development.</p>
-    <a class="btn btn-outline" href="/api/v1/healthz">View build details</a>
-    {{if .}}<button class="btn" id="logout" type="button">Sign out</button>
-    <p role="alert"></p>{{end}}
-  </main>
-</body>
-</html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Incus Wrapper</title><link rel="stylesheet" href="/assets/app.css"></head>
+<body><main class="mx-auto max-w-2xl px-6 py-16">
+<h1 class="text-3xl font-bold">Incus Wrapper</h1>
+<p class="my-4">Configure a users file and public origin to sign in.</p>
+<a class="btn btn-outline" href="/api/v1/healthz">View build details</a>
+</main></body></html>
