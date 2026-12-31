@@ -74,12 +74,17 @@ type view struct {
 	Instance                       instanceRow
 	Operations                     []operationRow
 	Writable, Cluster              bool
+	CanDelete, CanOperate          bool
+	Snapshots                      []string
+	SnapshotError                  bool
+	Nonce                          string
 }
 
 func registerDashboard(mux *http.ServeMux, a *auth.Service, p *incuspool.Pool, l *audit.Logger) {
-	page := template.Must(template.New("pages").Funcs(template.FuncMap{"segment": url.PathEscape, "sub": func(a, b int) int { return a - b }}).ParseFS(assets, "index.html", "dashboard.html"))
+	page := template.Must(template.New("pages").Funcs(template.FuncMap{"segment": url.PathEscape, "sub": func(a, b int) int { return a - b }}).ParseFS(assets, "index.html", "dashboard.html", "workflows.html"))
 	d := &dashboard{a, p, l, page}
 	mux.HandleFunc("GET /assets/dashboard.js", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, assets, "dashboard.js") })
+	d.registerWorkflows(mux)
 	mux.HandleFunc("GET /{$}", d.home)
 	mux.HandleFunc("GET /api/v1/hosts", d.home)
 	for _, route := range []string{"instances", "instances/{name}", "operations"} {
@@ -229,7 +234,9 @@ func (d *dashboard) scope(r *http.Request, v *view) (incus.InstanceServer, error
 		return nil, &incuspool.Error{Status: 400, Code: "invalid_project", Message: "Invalid project"}
 	}
 	v.Cluster = h.Mode == "cluster"
-	v.Writable = !h.ReadOnly && (v.User.Role == auth.Admin || v.User.Role == auth.Operator)
+	v.CanOperate = v.User.Role == auth.Admin || v.User.Role == auth.Operator
+	v.Writable = !h.ReadOnly && v.CanOperate
+	v.CanDelete = v.Writable && d.access.CanDeleteInstance(v.User)
 	client, err := d.pool.Client(r.Context(), v.Host)
 	if err != nil {
 		return nil, err
@@ -251,6 +258,14 @@ func (d *dashboard) resource(route string) http.HandlerFunc {
 		var data any
 		if err == nil {
 			data, err = v.load(client, r.PathValue("name"))
+			if err == nil && route == "instances/{name}" && !strings.HasPrefix(r.URL.Path, "/api/") {
+				v.Snapshots, err = client.GetInstanceSnapshotNames(v.Instance.Name)
+				if err != nil {
+					v.SnapshotError = true
+					v.Snapshots = nil
+					err = nil
+				}
+			}
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			if err != nil {

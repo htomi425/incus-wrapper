@@ -45,6 +45,8 @@ const snapshot = instance + "/snapshots/{snapshot}"
 
 // Register only behind the authenticated, CSRF-protected router.
 func (g *Guard) Register(mux *http.ServeMux) {
+	mux.HandleFunc("POST "+base+"/instances", g.create(false))
+	mux.HandleFunc("POST "+instance+"/snapshots", g.create(true))
 	mux.HandleFunc("POST "+base+"/confirm-tokens", g.issue)
 	mux.HandleFunc("DELETE "+instance, g.run(deleteInstance))
 	mux.HandleFunc("DELETE "+snapshot, g.run(deleteSnapshot))
@@ -93,15 +95,15 @@ func (g *Guard) authorize(w http.ResponseWriter, r *http.Request, b *binding, is
 		b.project = q.Get("project")
 	}
 	name, ok := strings.CutPrefix(b.target, b.host+"/")
-	isSnapshot := b.action == deleteSnapshot || b.action == restoreSnapshot
-	if err != nil || len(q["project"]) > 1 || !segment(b.project) || b.host == "" || !ok || !segment(name) || (isSnapshot && !segment(b.snapshot)) || (!isSnapshot && b.snapshot != "") {
+	isSnapshot := b.action == deleteSnapshot || b.action == restoreSnapshot || b.action == createSnapshot
+	if err != nil || q.Has("all-projects") || len(q["project"]) > 1 || !segment(b.project) || b.host == "" || !ok || !segment(name) || (isSnapshot && !segment(b.snapshot)) || (!isSnapshot && b.snapshot != "") {
 		deny(w, rec, 400, "invalid_target")
 		return false
 	}
 	switch b.action {
 	case deleteInstance, deleteSnapshot:
 		rec.Risk = "critical"
-	case restoreSnapshot, forceStop:
+	case restoreSnapshot, forceStop, createInstance, createSnapshot:
 		rec.Risk = "high"
 	case "instance.start", "instance.stop", "instance.restart":
 		rec.Risk = "medium"
@@ -123,7 +125,7 @@ func (g *Guard) authorize(w http.ResponseWriter, r *http.Request, b *binding, is
 			return false
 		}
 	}
-	if !user.AllowsHost(b.host) || (user.Role != auth.Operator && user.Role != auth.Admin) || (b.action == deleteInstance && !g.access.CanDeleteInstance(user)) {
+	if !user.AllowsHost(b.host) || (user.Role != auth.Operator && user.Role != auth.Admin) || (rec.Risk == "critical" && !g.access.CanDeleteInstance(user)) {
 		deny(w, rec, 403, "action_denied")
 		return false
 	}
@@ -206,26 +208,31 @@ func (g *Guard) run(action string) http.HandlerFunc {
 			}
 			rec.Confirmed = true
 		}
-		// Persist intent before crossing the irreversible boundary. Never retry a
-		// mutation just because the final audit write or HTTP response failed.
-		intent := *rec
-		intent.Result = "authorized"
-		if err := g.audit.Write(intent); err != nil {
-			deny(w, rec, 503, "audit_unavailable")
-			return
-		}
-		op, err := g.execute(r.Context(), b)
-		if err != nil {
-			var problem *incuspool.Error
-			if !errors.As(incuspool.Normalize(err), &problem) {
-				deny(w, rec, 502, "incus_error")
-				return
-			}
-			rec.Error = problem.Code
-			httpapi.WriteError(w, problem)
-			return
-		}
-		rec.OperationID = op.ID
-		reply(w, 202, map[string]any{"operation": op, "host_id": b.host, "project": b.project})
+		g.submit(w, r, b, g.execute)
 	}
+}
+
+func (g *Guard) submit(w http.ResponseWriter, r *http.Request, b binding, execute func(context.Context, binding) (incuspool.Operation, error)) {
+	rec := audit.From(r)
+	// Persist intent before crossing the irreversible boundary. Never retry a
+	// mutation just because the final audit write or HTTP response failed.
+	intent := *rec
+	intent.Result = "authorized"
+	if err := g.audit.Write(intent); err != nil {
+		deny(w, rec, 503, "audit_unavailable")
+		return
+	}
+	op, err := execute(r.Context(), b)
+	if err != nil {
+		var problem *incuspool.Error
+		if !errors.As(incuspool.Normalize(err), &problem) {
+			deny(w, rec, 502, "incus_error")
+			return
+		}
+		rec.Error = problem.Code
+		httpapi.WriteError(w, problem)
+		return
+	}
+	rec.OperationID = op.ID
+	reply(w, 202, map[string]any{"operation": op, "host_id": b.host, "project": b.project})
 }

@@ -176,7 +176,7 @@ func (s *Service) issue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"session_id": id, "expires_at": expires.UTC()}}); err != nil {
+	if err := json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"session_id": id, "expires_at": expires.UTC(), "idle_timeout_ms": s.limits.Idle.Milliseconds()}}); err != nil {
 		log.Print("cannot send terminal ticket")
 	}
 }

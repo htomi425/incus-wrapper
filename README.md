@@ -104,8 +104,8 @@ a pre-login CSRF token. After login, use the token from
 `POST /api/v1/auth/logout`. WebSocket requests require a matching Origin.
 
 Viewers have read access. Operators can manage instances and start
-terminal sessions. Only admins can read audit records and delete instances
-unless `-operator-can-delete` enables operator deletion. Omitting
+terminal sessions. Only admins can read audit records. Instance and snapshot deletion
+require admin unless `-operator-can-delete` enables operator deletion. Omitting
 `allowed_hosts` permits all hosts. An empty list permits none, including
 for admins.
 
@@ -140,8 +140,8 @@ The server checks actor, host, project, action, target and snapshot at
 issuance and execution. A matching token is consumed atomically before
 dispatch, even if the backend subsequently fails. The default lifetime is
 60 seconds (`-confirm-token-ttl`). Restart invalidates outstanding tokens.
-Instance deletion defaults to admin only. Snapshot deletion requires at
-least operator. Read-only hosts reject both deletions, snapshot restore
+Instance and snapshot deletion default to admin only. Read-only hosts
+reject creation of instances and snapshots, both deletions, snapshot restore
 (POST to the snapshot's `/restore`) and forced stop. Following design §6,
 ordinary start, stop and restart remain permitted (POST to the instance's
 `/state` with an `action` field). Both `force-stop` and `stop` with
@@ -203,3 +203,26 @@ seconds as a fallback. The log shows event types and times. A cancellation
 requires an operator or admin, a writable host, project membership of the
 operation and a current cancelable status. The server records intent and
 outcome in the audit log.
+
+### Instance workflows
+
+Choose **Create instance** on a writable host. Changing the host reloads
+the wizard with that host's projects. Choose a local image by its full
+fingerprint or specify a remote image alias. The selected Incus host
+pulls remote images, so only use trusted HTTPS servers and restrict
+outbound access from the daemon appropriately. Profiles, storage pools
+and managed networks must exist in the selected project. Leave limits
+blank to inherit profile settings. A disk override needs a storage pool.
+
+Review the destination before submitting. The wizard follows the returned
+operation ID until completion. If the outcome is unknown, check Operations
+before retrying. Instance detail includes lifecycle controls and snapshots.
+Force stop skips graceful shutdown. Deleting a snapshot requires typing
+the host and instance name, and its token also binds the snapshot name.
+
+Open the terminal in a separate tab from a running instance, select Exec
+or Serial console, then Connect. Each reconnect requests a new session.
+Output is not persisted. The idle warning uses the server's configured
+timeout. The build embeds xterm.js, its fit addon and their licenses.
+The terminal page uses a per-response style nonce for xterm's generated
+styles. Review the nonce adaptation in `build-terminal.mjs` on upgrades.
