@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"github.com/htomi425/incus-wrapper/internal/audit"
+	"github.com/htomi425/incus-wrapper/internal/guard"
 	"html/template"
 	"log"
 	"net/http"
 	"net/netip"
+	"os"
 	"runtime"
 	"time"
 
@@ -22,7 +25,7 @@ var assets embed.FS
 
 var version = "dev"
 
-func handler(access *auth.Service) http.Handler {
+func handler(access *auth.Service, pool *incuspool.Pool, logger *audit.Logger, ttl time.Duration) http.Handler {
 	page := template.Must(template.ParseFS(assets, "index.html"))
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
@@ -42,7 +45,8 @@ func handler(access *auth.Service) http.Handler {
 	mux.HandleFunc("GET /assets/auth.js", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, assets, "auth.js")
 	})
-	return access.Handler(mux, template.Must(template.ParseFS(assets, "login.html")))
+	guard.New(pool, access, logger, ttl).Register(mux)
+	return logger.Wrap(access.Handler(mux, template.Must(template.ParseFS(assets, "login.html"))))
 }
 
 func main() {
@@ -61,7 +65,22 @@ func run() error {
 	flag.DurationVar(&settings.TTL, "session-ttl", 8*time.Hour, "absolute session lifetime")
 	flag.BoolVar(&settings.OperatorCanDelete, "operator-can-delete", false, "allow operators to delete instances")
 	proxy := flag.String("trusted-proxy", "", "exclusive login proxy IP that overwrites X-Real-IP")
+	auditPath := flag.String("audit-log", "", "append-only JSONL file (default stdout)")
+	ttl := flag.Duration("confirm-token-ttl", time.Minute, "confirmation lifetime")
 	flag.Parse()
+	if *ttl <= 0 {
+		return errors.New("confirmation lifetime must be positive")
+	}
+	out := os.Stdout
+	if *auditPath != "" {
+		f, err := audit.Open(*auditPath)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = f.Close() }()
+		out = f
+	}
+	logger := audit.New(out)
 	if *proxy != "" {
 		ip, err := netip.ParseAddr(*proxy)
 		if err != nil || ip.Zone() != "" {
@@ -73,30 +92,31 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	var hosts []config.Host
 	if *path != "" {
 		if opts.DevAllowInsecureKeyPermissions {
 			log.Print("WARNING: development key permission override enabled")
 		}
-		hosts, err := config.LoadHosts(*path, opts)
+		hosts, err = config.LoadHosts(*path, opts)
 		if err != nil {
 			return err
 		}
 		log.Printf("validated %d configured hosts", len(hosts))
-		pool := incuspool.New(hosts, opts)
-		defer pool.Close()
-		for i, h := range hosts {
-			go func() {
-				_, err := pool.Hub(h.ID)
-				if err != nil {
-					log.Printf("hosts[%d]: %v", i, err)
-					return
-				}
-				log.Printf("hosts[%d]: event hub started", i)
-			}()
-		}
+	}
+	pool := incuspool.New(hosts, opts)
+	defer pool.Close()
+	for i, h := range hosts {
+		go func() {
+			_, err := pool.Hub(h.ID)
+			if err != nil {
+				log.Printf("hosts[%d]: %v", i, err)
+				return
+			}
+			log.Printf("hosts[%d]: event hub started", i)
+		}()
 	}
 	server := &http.Server{
-		Addr: ":8080", Handler: handler(access),
+		Addr: ":8080", Handler: handler(access, pool, logger, *ttl),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		IdleTimeout:       90 * time.Second,

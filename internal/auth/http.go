@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/htomi425/incus-wrapper/internal/audit"
 	"github.com/htomi425/incus-wrapper/internal/httpapi"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -102,6 +103,7 @@ func (s *Service) Handler(next http.Handler, page *template.Template) http.Handl
 			reject(w, 401, "unauthenticated")
 			return
 		}
+		identify(r, sess.User)
 		if strings.HasPrefix(r.URL.Path, "/ws/") && !s.originOK(r) {
 			reject(w, 403, "origin_denied")
 			return
@@ -116,6 +118,11 @@ func (s *Service) Handler(next http.Handler, page *template.Template) http.Handl
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		httpapi.RequestID(w)
+		if rec := audit.From(r); rec != nil {
+			if ip, ok := s.clientIP(r); ok {
+				rec.ClientIP = ip.String()
+			}
+		}
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
@@ -182,7 +189,15 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		reject(w, 503, "session_limit")
 		return
 	}
+	identify(r, a.User)
 	cookie(w, loginCookie, "", -1)
 	cookie(w, sessionCookie, id, int(s.opts.TTL/time.Second))
 	send(w, 200, map[string]any{"data": sess})
+}
+
+func identify(r *http.Request, u User) {
+	if rec := audit.From(r); rec != nil {
+		rec.Actor = u.ID
+		rec.Role = string(u.Role)
+	}
 }

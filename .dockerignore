@@ -11,3 +11,5 @@
 !internal/auth/*.go
 !cmd/incus-wrapper/*.js
 !internal/httpapi/*.go
+!internal/audit/*.go
+!internal/guard/*.go

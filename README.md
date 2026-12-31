@@ -57,7 +57,8 @@ and reads API extensions from GET /1.0. TLS requires a client certificate
 and key and TLS 1.3 or later. Fingerprint mode trusts exactly the pinned
 leaf certificate in place of CA and hostname verification. Restart after
 rotating credentials. Unix sockets grant powerful access and require
-explicit configuration. No host operations are exposed to the browser.
+explicit configuration. Enabling users and hosts exposes the guarded HTTP
+operations below. Use disposable hosts for testing.
 
 ## Events and operations
 
@@ -104,7 +105,7 @@ Viewers have read access. Operators can manage instances and start
 terminal sessions. Only admins can read audit records and delete instances
 unless `-operator-can-delete` enables operator deletion. Omitting
 `allowed_hosts` permits all hosts. An empty list permits none, including
-for admins. These rules gate future handlers and do not enable operations.
+for admins.
 
 When using a reverse proxy, set `-trusted-proxy` to its actual peer IP as
 seen by the service. Configure it to overwrite `X-Real-IP` with the verified
@@ -116,3 +117,39 @@ forwarding headers are ignored. This mode is for direct connections.
 The server limits validly formatted login attempts to 10 per minute per
 IPv4 address or IPv6 /64, with four concurrent password checks. Sessions and limits are
 process-local. Run one replica.
+
+## Confirm and audit changes
+
+Authenticated requests can now change real Incus resources. Supply the
+session cookie and CSRF header. The project defaults to the host's configured
+project or `default`. Use the same `?project=...` on both requests. Additional
+projects get their own event stream on demand so the subscription, mutation
+and wait fallback all address the same project.
+
+1. POST to `/api/v1/hosts/{host}/confirm-tokens` with JSON containing
+   `action` (`instance.delete` or `snapshot.delete`) and `target` (the exact
+   `host/instance` string). For a snapshot also supply `snapshot` (its name).
+2. Ask the operator to type `host/instance` exactly. Send that text as
+   `confirm_target` and the returned `data.confirm_token` as `confirm_token`
+   in the JSON body of DELETE on `/api/v1/hosts/{host}/instances/{name}`
+   or its `/snapshots/{snapshot}` subresource. Never put tokens in URLs.
+
+The server checks actor, host, project, action, target and snapshot at
+issuance and execution. A matching token is consumed atomically before
+dispatch, even if the backend subsequently fails. The default lifetime is
+60 seconds (`-confirm-token-ttl`). Restart invalidates outstanding tokens.
+Instance deletion defaults to admin only. Snapshot deletion requires at
+least operator. Read-only hosts reject both deletions, snapshot restore
+(POST to the snapshot's `/restore`) and forced stop. Following design §6,
+ordinary start, stop and restart remain permitted (POST to the instance's
+`/state` with an `action` field). Both `force-stop` and `stop` with
+`force: true` count as forced stop.
+
+Audit JSONL goes to stdout by default. For a persistent file use
+`-audit-log /var/log/incus-wrapper/audit.jsonl` in a private writable
+directory. The file is opened in append mode with 0600 permissions. Protect
+and rotate it outside the service. Records contain only selected fields,
+never raw headers, request bodies, configuration, upstream errors or
+WebSocket descriptors. Correlate the pre-dispatch and outcome records by
+`X-Request-ID`. A failed intent write blocks dispatch. HTTP 202 means
+accepted, with the Incus operation ID for tracking, not final success.

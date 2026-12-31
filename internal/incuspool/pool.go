@@ -63,7 +63,7 @@ type Pool struct {
 type entry struct {
 	mu         sync.Mutex
 	host       config.Host
-	hub        *Hub
+	hubs       map[string]*Hub
 	server     incus.InstanceServer
 	extensions []string
 }
@@ -82,8 +82,8 @@ func (p *Pool) Close() {
 	p.cancel()
 	for _, e := range p.hosts {
 		e.mu.Lock()
-		if e.hub != nil {
-			e.hub.Close()
+		for _, hub := range e.hubs {
+			hub.Close()
 		}
 		if e.server != nil {
 			e.server.Disconnect()
@@ -196,20 +196,45 @@ func verifyPin(pin string) func(tls.ConnectionState) error {
 
 // Hub starts a single shared subscription on demand. The pool owns shutdown.
 func (p *Pool) Hub(id string) (*Hub, error) {
+	return p.ProjectHub(id, "")
+}
+
+// ProjectHub keeps event delivery and /wait scoped to the same project as
+// the mutation. Only allocate additional streams for existing projects.
+func (p *Pool) ProjectHub(id, project string) (*Hub, error) {
 	server, _, err := p.Get(id)
 	if err != nil {
 		return nil, err
 	}
+	info, _ := p.Host(id)
+	if project == "" {
+		project = info.DefaultProject
+	}
 	e := p.hosts[id]
+	e.mu.Lock()
+	cached := e.hubs[project]
+	e.mu.Unlock()
+	if cached != nil {
+		return cached, nil
+	}
+	if project != info.DefaultProject {
+		if _, _, err := server.GetProject(project); err != nil {
+			return nil, Normalize(err)
+		}
+		server = server.UseProject(project)
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if err := p.ctx.Err(); err != nil {
 		return nil, err
 	}
-	if e.hub == nil {
-		e.hub = newHub(id, server)
+	if e.hubs == nil {
+		e.hubs = make(map[string]*Hub)
 	}
-	return e.hub, nil
+	if e.hubs[project] == nil {
+		e.hubs[project] = newHub(id, server)
+	}
+	return e.hubs[project], nil
 }
 
 // HostInfo is the public subset of registry configuration. Reading it never

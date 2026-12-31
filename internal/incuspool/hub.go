@@ -32,6 +32,7 @@ type Operation struct {
 
 // Hub owns the event stream for one host and its configured project.
 type Hub struct {
+	started chan struct{}
 	// A session joins its resync before reconnecting, so only one list request can be outstanding.
 	snapshotChanges map[string]bool
 	host            string
@@ -54,7 +55,7 @@ type Hub struct {
 
 func newHub(host string, server incus.InstanceServer) *Hub {
 	ctx, stop := context.WithCancel(context.Background())
-	h := &Hub{
+	h := &Hub{started: make(chan struct{}),
 		host: host, server: server, ctx: ctx, stop: stop,
 		done:      make(chan struct{}),
 		listeners: make(map[chan Event]struct{}),
@@ -165,6 +166,9 @@ func (h *Hub) session(conn *websocket.Conn) {
 	})
 	h.mu.Lock()
 	h.generation++
+	if h.generation == 1 {
+		close(h.started)
+	}
 	h.online = true
 	h.mu.Unlock()
 	// Start reading immediately. A reconnect snapshot may take several requests.
@@ -324,4 +328,17 @@ func (h *Hub) Cancel(id string) error {
 		return err
 	}
 	return Normalize(h.server.DeleteOperation(id))
+}
+
+// WaitReady lets a newly created project stream complete its first handshake.
+// Mutate checks the live stream again before submitting the request.
+func (h *Hub) WaitReady(ctx context.Context) error {
+	select {
+	case <-h.started:
+		return h.ready()
+	case <-h.ctx.Done():
+		return errOffline
+	case <-ctx.Done():
+		return errOffline
+	}
 }
