@@ -94,7 +94,7 @@ func (g *Guard) authorize(w http.ResponseWriter, r *http.Request, b *binding, is
 	}
 	name, ok := strings.CutPrefix(b.target, b.host+"/")
 	isSnapshot := b.action == deleteSnapshot || b.action == restoreSnapshot
-	if err != nil || len(q["project"]) > 1 || !segment(b.project) || !segment(b.host) || !ok || !segment(name) || (isSnapshot && !segment(b.snapshot)) || (!isSnapshot && b.snapshot != "") {
+	if err != nil || len(q["project"]) > 1 || !segment(b.project) || b.host == "" || !ok || !segment(name) || (isSnapshot && !segment(b.snapshot)) || (!isSnapshot && b.snapshot != "") {
 		deny(w, rec, 400, "invalid_target")
 		return false
 	}

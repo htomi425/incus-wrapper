@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"sync"
 	"testing"
 )
 
 func TestAppend(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	t.Chdir(t.TempDir())
+	const path = "audit.jsonl"
 	for range 2 {
 		f, err := Open(path)
 		if err != nil {
@@ -30,7 +30,7 @@ func TestAppend(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile("audit.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,5 +50,24 @@ func TestAppend(t *testing.T) {
 	if f, err := Open(path); err == nil {
 		_ = f.Close()
 		t.Fatal("accepted public audit file")
+	}
+}
+
+type shortWriter struct{ calls int }
+
+func (w *shortWriter) Write(p []byte) (int, error) { w.calls++; return len(p) / 2, nil }
+func TestIncompleteRecord(t *testing.T) {
+	w := &shortWriter{}
+	l := New(w)
+	if l.Write(Record{}) == nil || l.Write(Record{}) == nil || w.calls != 1 {
+		t.Fatal("logger continued after short write")
+	}
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("audit.jsonl", []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := Open("audit.jsonl"); err == nil {
+		_ = f.Close()
+		t.Fatal("incomplete record accepted")
 	}
 }

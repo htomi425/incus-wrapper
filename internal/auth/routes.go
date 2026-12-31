@@ -23,26 +23,42 @@ func (s *Service) routes(next http.Handler) http.Handler {
 			if rec := audit.From(r); rec != nil {
 				rec.HostID = r.PathValue("host")
 				rec.Action = pattern
+				rec.Project = r.URL.Query().Get("project")
+				name := r.PathValue("name")
+				if name != "" {
+					rec.Target = rec.HostID + "/" + name
+				}
+				if snap := r.PathValue("snapshot"); snap != "" {
+					rec.Target += "/" + snap
+				}
+				switch pattern {
+				case "DELETE /api/v1/hosts/{host}/instances/{name}":
+					rec.Action, rec.Risk = "instance.delete", "critical"
+				case "DELETE /api/v1/hosts/{host}/instances/{name}/snapshots/{snapshot}":
+					rec.Action, rec.Risk = "snapshot.delete", "critical"
+				case "POST /api/v1/hosts/{host}/instances/{name}/snapshots/{snapshot}/restore":
+					rec.Action, rec.Risk = "snapshot.restore", "high"
+				}
 			}
 			if pattern == "DELETE /api/v1/hosts/{host}/instances/{name}" && !s.CanDeleteInstance(u) {
-				reject(w, 403, "role_denied")
+				reject(w, r, 403, "role_denied")
 				return
 			}
 			if u.Role != Admin && u.Role != minRole && minRole != Viewer {
-				reject(w, 403, "role_denied")
+				reject(w, r, 403, "role_denied")
 				return
 			}
 			host := r.PathValue("host")
 			if pattern == "GET /ws/events" {
 				ids := r.URL.Query()["host_id"]
 				if len(ids) != 1 || ids[0] == "" {
-					reject(w, 400, "host_required")
+					reject(w, r, 400, "host_required")
 					return
 				}
 				host = ids[0]
 			}
 			if host != "" && !u.AllowsHost(host) {
-				reject(w, 403, "host_denied")
+				reject(w, r, 403, "host_denied")
 				return
 			}
 			next.ServeHTTP(w, r)

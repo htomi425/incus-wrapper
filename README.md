@@ -153,3 +153,8 @@ never raw headers, request bodies, configuration, upstream errors or
 WebSocket descriptors. Correlate the pre-dispatch and outcome records by
 `X-Request-ID`. A failed intent write blocks dispatch. HTTP 202 means
 accepted, with the Incus operation ID for tracking, not final success.
+
+Each actor can hold up to 32 unused confirmations (4096 total).
+After a failed audit write the logger refuses further writes, which blocks
+guarded changes. Repair or rotate the output before restarting. A log file
+must be readable and writable by the service and end at a line boundary.

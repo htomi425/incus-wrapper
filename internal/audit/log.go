@@ -37,14 +37,15 @@ type Record struct {
 }
 
 type Logger struct {
-	mu  sync.Mutex
-	out io.Writer
+	mu     sync.Mutex
+	out    io.Writer
+	failed error
 }
 
 func New(out io.Writer) *Logger { return &Logger{out: out} }
 
 func Open(path string) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
 	if err != nil {
 		return nil, errors.New("cannot open audit log")
 	}
@@ -53,14 +54,35 @@ func Open(path string) (*os.File, error) {
 		_ = f.Close()
 		return nil, errors.New("audit log must be a private regular file")
 	}
+	if info.Size() > 0 {
+		var last [1]byte
+		if _, err := f.ReadAt(last[:], info.Size()-1); err != nil || last[0] != '\n' {
+			_ = f.Close()
+			return nil, errors.New("audit log has an incomplete final line")
+		}
+	}
 	return f, nil
 }
 
 func (l *Logger) Write(record Record) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	// A partial record must never absorb a subsequent authorization.
+	if l.failed != nil {
+		return l.failed
+	}
 	record.Timestamp = time.Now().UTC()
-	return json.NewEncoder(l.out).Encode(record)
+	data, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	n, err := l.out.Write(data)
+	if err == nil && n != len(data) {
+		err = io.ErrShortWrite
+	}
+	l.failed = err
+	return err
 }
 
 type key struct{}
@@ -75,6 +97,12 @@ type response struct {
 	status int
 }
 
+func (w *response) Write(data []byte) (int, error) {
+	if w.status == 0 {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(data)
+}
 func (w *response) WriteHeader(status int) {
 	if w.status == 0 {
 		w.status = status

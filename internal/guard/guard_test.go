@@ -67,7 +67,7 @@ func setup(t *testing.T, operatorCanDelete bool) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool := incuspool.New([]config.Host{{ID: "a", DefaultProject: "lab"}, {ID: "b"}, {ID: "ro", ReadOnly: true}}, config.Options{})
+	pool := incuspool.New([]config.Host{{ID: "a", DefaultProject: "lab"}, {ID: "b"}, {ID: "rack/one"}, {ID: "ro", ReadOnly: true}}, config.Options{})
 	t.Cleanup(pool.Close)
 	logger := audit.New(&f.log)
 	f.guard = New(pool, access, logger, time.Minute)
@@ -253,4 +253,48 @@ func TestAuditFailureBlocksDispatch(t *testing.T) {
 	if f.calls != 0 {
 		t.Fatal("mutation sent despite failed intent log")
 	}
+}
+
+func TestQuotaIsolation(t *testing.T) {
+	now := time.Now()
+	store := tokens{entries: make(map[[32]byte]confirmation), ttl: time.Minute, now: func() time.Time { return now }}
+	for range actorLimit {
+		if tok, _ := store.issue(binding{actor: "a"}); tok == "" {
+			t.Fatal("early refusal")
+		}
+	}
+	if tok, _ := store.issue(binding{actor: "a"}); tok != "" {
+		t.Fatal("quota exceeded")
+	}
+	if tok, _ := store.issue(binding{actor: "b"}); tok == "" {
+		t.Fatal("shared quota")
+	}
+	now = now.Add(time.Minute)
+	if tok, _ := store.issue(binding{actor: "a"}); tok == "" {
+		t.Fatal("expired entries not released")
+	}
+}
+
+func TestRefusalsAndEscapedHost(t *testing.T) {
+	f := setup(t, false)
+	operator := f.login("operator")
+	operator.request("DELETE", path+"?project=lab", "{}", 403)
+	operator.csrf = "invalid"
+	operator.request("DELETE", path, "{}", 403)
+	for _, want := range []string{"role_denied", "csrf_denied"} {
+		var rec audit.Record
+		lines := bytes.Split(bytes.TrimSpace(f.log.Bytes()), []byte("\n"))
+		i := len(lines) - 1
+		if want == "role_denied" {
+			i--
+		}
+		if err := json.Unmarshal(lines[i], &rec); err != nil || rec.Error != want {
+			t.Fatal("missing denial code")
+		}
+		if want == "role_denied" && (rec.Risk != "critical" || rec.Target != "a/app" || rec.Action != deleteInstance || rec.Project != "lab") {
+			t.Fatal("missing destructive context")
+		}
+	}
+	admin := f.login("admin")
+	admin.request("POST", "/api/v1/hosts/rack%2Fone/confirm-tokens", strings.Replace(issueBody, "a/app", "rack/one/app", 1), 200)
 }

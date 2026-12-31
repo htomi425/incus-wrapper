@@ -13,6 +13,9 @@ type confirmation struct {
 	binding
 	expires time.Time
 }
+
+const actorLimit = 32
+
 type tokens struct {
 	mu      sync.Mutex
 	entries map[[32]byte]confirmation
@@ -24,12 +27,15 @@ func (t *tokens) issue(b binding) (string, time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.now()
+	outstanding := 0
 	for k, v := range t.entries {
 		if !now.Before(v.expires) {
 			delete(t.entries, k)
+		} else if v.actor == b.actor {
+			outstanding++
 		}
 	}
-	if len(t.entries) >= 4096 {
+	if outstanding >= actorLimit || len(t.entries) >= 4096 {
 		return "", time.Time{}
 	}
 	value := rand.Text()
