@@ -339,3 +339,40 @@ func TestEvictedCompletionCannotBeResurrected(t *testing.T) {
 		})
 	}
 }
+
+type retryInfo struct {
+	incus.InstanceServer
+	attempts int
+	dial     chan struct{}
+}
+
+func (s *retryInfo) GetConnectionInfo() (*incus.ConnectionInfo, error) {
+	s.attempts++
+	if s.attempts == 1 {
+		return nil, errors.New("temporary failure")
+	}
+	return &incus.ConnectionInfo{Project: "default"}, nil
+}
+
+func (s *retryInfo) RawWebsocket(string) (*websocket.Conn, error) {
+	select {
+	case s.dial <- struct{}{}:
+	default:
+	}
+	return nil, errors.New("offline")
+}
+
+func TestInfoRetryAndOfflineStatus(t *testing.T) {
+	s := &retryInfo{dial: make(chan struct{}, 1)}
+	h := newHub("a", s)
+	defer h.Close()
+	err := h.Cancel("job")
+	if err != errOffline || Normalize(err) != errOffline || errOffline.Status != 503 || errOffline.Code != "event_stream_unavailable" {
+		t.Fatal("lost offline status")
+	}
+	select {
+	case <-s.dial:
+	case <-time.After(5 * time.Second):
+		t.Fatal("connection info not retried")
+	}
+}

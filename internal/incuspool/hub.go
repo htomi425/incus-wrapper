@@ -110,17 +110,8 @@ func (h *Hub) run() {
 			h.remove(ch)
 		}
 	}()
-	info, err := h.server.GetConnectionInfo()
-	if err != nil {
-		return
-	}
-	project := "&project=" + url.QueryEscape(info.Project)
 	for h.ctx.Err() == nil {
-		conn, err := h.server.RawWebsocket("/events?type=operation,logging,lifecycle" + project)
-		// Incus rejects the entire subscription if logging is privileged.
-		if api.StatusErrorCheck(err, 403) && h.ctx.Err() == nil {
-			conn, err = h.server.RawWebsocket("/events?type=operation,lifecycle" + project)
-		}
+		conn, err := h.subscribe()
 		if err == nil {
 			h.session(conn)
 		}
@@ -130,6 +121,20 @@ func (h *Hub) run() {
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+func (h *Hub) subscribe() (*websocket.Conn, error) {
+	info, err := h.server.GetConnectionInfo()
+	if err != nil {
+		return nil, err
+	}
+	project := "&project=" + url.QueryEscape(info.Project)
+	conn, err := h.server.RawWebsocket("/events?type=operation,logging,lifecycle" + project)
+	// Incus rejects the entire subscription if logging is privileged.
+	if api.StatusErrorCheck(err, 403) && h.ctx.Err() == nil {
+		return h.server.RawWebsocket("/events?type=operation,lifecycle" + project)
+	}
+	return conn, err
 }
 
 func (h *Hub) session(conn *websocket.Conn) {
@@ -246,7 +251,7 @@ func (h *Hub) resync(ctx context.Context) {
 	}
 }
 
-var errOffline = errors.New("event subscription unavailable")
+var errOffline = &Error{Status: 503, Code: "event_stream_unavailable", Message: "Event subscription unavailable"}
 
 func (h *Hub) ready() error {
 	h.mu.Lock()
