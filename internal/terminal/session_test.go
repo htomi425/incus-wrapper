@@ -2,10 +2,12 @@ package terminal
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -74,6 +76,7 @@ const origin = "https://ui.example.org"
 const endpoint = "/api/v1/hosts/a/instances/app/exec-session?project=lab"
 
 type fixture struct {
+	stop    context.CancelFunc
 	t       *testing.T
 	service *Service
 	server  *httptest.Server
@@ -118,7 +121,12 @@ func setup(t *testing.T, socket string, idle time.Duration) *fixture {
 	f.service.recheck = 20 * time.Millisecond
 	mux := http.NewServeMux()
 	f.service.Register(mux)
-	f.server = httptest.NewServer(logger.Wrap(access.Handler(mux, template.Must(template.New("login").Parse("{{.}}")))))
+	ctx, stop := context.WithCancel(t.Context())
+	f.stop = stop
+	t.Cleanup(stop)
+	f.server = httptest.NewUnstartedServer(logger.Wrap(access.Handler(mux, template.Must(template.New("login").Parse("{{.}}")))))
+	f.server.Config.BaseContext = func(net.Listener) context.Context { return ctx }
+	f.server.Start()
 	t.Cleanup(f.server.Close)
 	page := f.request("GET", "/login", "", 200)
 	f.cookie = page.Result().Cookies()[0]

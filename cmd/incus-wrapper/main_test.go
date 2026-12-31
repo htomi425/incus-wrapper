@@ -17,7 +17,8 @@ func TestEmbeddedUI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := handler(a, nil, audit.New(io.Discard), time.Minute, terminal.Limits{Idle: time.Minute, PerUser: 1})
+	logger := audit.New(io.Discard)
+	h := handler(a, nil, logger, time.Minute, terminal.New(nil, a, logger, terminal.Limits{Idle: time.Minute, PerUser: 1}))
 	for _, test := range []struct {
 		path     string
 		status   int

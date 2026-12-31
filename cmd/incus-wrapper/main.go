@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -10,10 +11,13 @@ import (
 	"github.com/htomi425/incus-wrapper/internal/terminal"
 	"html/template"
 	"log"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
+	"os/signal"
 	"runtime"
+	"syscall"
 	"time"
 
 	"github.com/htomi425/incus-wrapper/internal/auth"
@@ -26,7 +30,7 @@ var assets embed.FS
 
 var version = "dev"
 
-func handler(access *auth.Service, pool *incuspool.Pool, logger *audit.Logger, ttl time.Duration, limits terminal.Limits) http.Handler {
+func handler(access *auth.Service, pool *incuspool.Pool, logger *audit.Logger, ttl time.Duration, terminals *terminal.Service) http.Handler {
 	page := template.Must(template.ParseFS(assets, "index.html"))
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
@@ -47,7 +51,7 @@ func handler(access *auth.Service, pool *incuspool.Pool, logger *audit.Logger, t
 		http.ServeFileFS(w, r, assets, "auth.js")
 	})
 	guard.New(pool, access, logger, ttl).Register(mux)
-	terminal.New(pool, access, logger, limits).Register(mux)
+	terminals.Register(mux)
 	return logger.Wrap(access.Handler(mux, template.Must(template.ParseFS(assets, "login.html"))))
 }
 
@@ -123,12 +127,26 @@ func run() error {
 			log.Printf("hosts[%d]: event hub started", i)
 		}()
 	}
+	terminals := terminal.New(pool, access, logger, limits)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	server := &http.Server{
-		Addr: ":8080", Handler: handler(access, pool, logger, *ttl, limits),
+		BaseContext: func(net.Listener) context.Context { return ctx },
+		Addr:        ":8080", Handler: handler(access, pool, logger, *ttl, terminals),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		IdleTimeout:       90 * time.Second,
 	}
 	log.Printf("incus-wrapper %s (%s) listening on %s", version, runtime.Version(), server.Addr)
-	return server.ListenAndServe()
+	served := make(chan error, 1)
+	go func() { served <- server.ListenAndServe() }()
+	select {
+	case err := <-served:
+		return err
+	case <-ctx.Done():
+		stop()
+	}
+	deadline, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return errors.Join(server.Shutdown(deadline), terminals.Drain(deadline))
 }

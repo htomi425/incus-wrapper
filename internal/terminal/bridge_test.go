@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"net"
@@ -17,8 +18,11 @@ import (
 )
 
 // Exercise the real v7 client, including its data and control callbacks.
-func daemon(t *testing.T, kind, secret string, resized chan struct{}) string {
+func daemon(t *testing.T, kind, secret, end string, resized chan struct{}) string {
 	var subscribed atomic.Bool
+	controlClosed := make(chan struct{})
+	unblock := make(chan struct{})
+	t.Cleanup(func() { close(unblock) })
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		response := api.ResponseRaw{Type: api.SyncResponse, Metadata: []string{}}
 		switch r.URL.Path {
@@ -56,6 +60,11 @@ func daemon(t *testing.T, kind, secret string, resized chan struct{}) string {
 					t.Error("unexpected resize")
 					return
 				}
+				if end == "exec_ended" {
+					_ = c.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+					_, _, _ = c.ReadMessage()
+					close(controlClosed)
+				}
 				close(resized)
 			case secret + "-data":
 				mt, b, err := c.ReadMessage()
@@ -65,6 +74,22 @@ func daemon(t *testing.T, kind, secret string, resized chan struct{}) string {
 				}
 				if err := c.WriteMessage(websocket.BinaryMessage, []byte("output")); err != nil {
 					t.Error(err)
+				}
+				switch end {
+				case "closed":
+					<-unblock
+					return
+				case "exec_ended":
+					select {
+					case <-controlClosed:
+					case <-unblock:
+						return
+					}
+					if _, _, err := c.ReadMessage(); err != nil {
+						return
+					}
+					_ = c.WriteMessage(websocket.BinaryMessage, []byte("last"))
+					return
 				}
 			default:
 				t.Error("missing channel secret")
@@ -106,7 +131,7 @@ func daemon(t *testing.T, kind, secret string, resized chan struct{}) string {
 }
 
 func TestProxy(t *testing.T) {
-	for _, tc := range []struct{ kind, end string }{{"exec", "closed"}, {"console", "idle_timeout"}, {"exec", "access_revoked"}} {
+	for _, tc := range []struct{ kind, end string }{{"exec", "closed"}, {"console", "idle_timeout"}, {"exec", "access_revoked"}, {"exec", "canceled"}, {"exec", "exec_ended"}} {
 		t.Run(tc.end, func(t *testing.T) {
 			secret := rand.Text()
 			resized := make(chan struct{})
@@ -114,7 +139,7 @@ func TestProxy(t *testing.T) {
 			if tc.end == "idle_timeout" {
 				idle = time.Second
 			}
-			f := setup(t, daemon(t, tc.kind, secret, resized), idle)
+			f := setup(t, daemon(t, tc.kind, secret, tc.end, resized), idle)
 			body := `{"type":"` + tc.kind + `"}`
 			w := f.request("POST", endpoint, body, 200)
 			var response struct {
@@ -148,7 +173,32 @@ func TestProxy(t *testing.T) {
 				t.Fatal("no resize")
 			}
 			switch tc.end {
+			case "canceled":
+				f.stop()
+				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+				defer cancel()
+				if err := f.service.Drain(ctx); err != nil {
+					t.Fatal(err)
+				}
+			case "exec_ended":
+				for range 2 {
+					if err := c.WriteJSON(control{Type: "resize", Cols: 90, Rows: 30}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := c.WriteMessage(websocket.BinaryMessage, []byte("continue")); err != nil {
+					t.Fatal(err)
+				}
+				if _, b, err := c.ReadMessage(); err != nil || string(b) != "last" {
+					t.Fatal("lost final output")
+				}
 			case "closed":
+				// Fill the Unix socket while the daemon is not reading stdin.
+				for range 12 {
+					if err := c.WriteMessage(websocket.BinaryMessage, make([]byte, 64<<10)); err != nil {
+						t.Fatal(err)
+					}
+				}
 				if err := c.WriteJSON(control{Type: "close"}); err != nil {
 					t.Fatal(err)
 				}
@@ -157,6 +207,21 @@ func TestProxy(t *testing.T) {
 			}
 			if _, _, err := c.ReadMessage(); err == nil {
 				t.Fatal("unexpected frame")
+			}
+			if tc.end == "closed" {
+				deadline := time.Now().Add(time.Second)
+				for {
+					f.service.mu.Lock()
+					released := len(f.service.active) == 0
+					f.service.mu.Unlock()
+					if released {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatal("slot held after close")
+					}
+					time.Sleep(time.Millisecond)
+				}
 			}
 			log := f.log.String()
 			for _, want := range []string{"instance." + tc.kind + ".start", "instance." + tc.kind + ".end", tc.end, `"project":"lab"`, `"target":"a/app"`} {

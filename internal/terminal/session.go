@@ -2,6 +2,7 @@
 package terminal
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
@@ -34,19 +35,21 @@ type ticket struct {
 }
 
 type Service struct {
-	pool    *incuspool.Pool
-	access  *auth.Service
-	logger  *audit.Logger
-	limits  Limits
-	now     func() time.Time
-	recheck time.Duration
-	mu      sync.Mutex
-	pending map[[32]byte]ticket
-	active  map[string]int
+	pool     *incuspool.Pool
+	access   *auth.Service
+	logger   *audit.Logger
+	limits   Limits
+	now      func() time.Time
+	recheck  time.Duration
+	mu       sync.Mutex
+	pending  map[[32]byte]ticket
+	active   map[string]int
+	stopping bool
+	drained  chan struct{}
 }
 
 func New(pool *incuspool.Pool, access *auth.Service, logger *audit.Logger, limits Limits) *Service {
-	return &Service{pool: pool, access: access, logger: logger, limits: limits, now: time.Now, recheck: 30 * time.Second, pending: make(map[[32]byte]ticket), active: make(map[string]int)}
+	return &Service{drained: make(chan struct{}), pool: pool, access: access, logger: logger, limits: limits, now: time.Now, recheck: 30 * time.Second, pending: make(map[[32]byte]ticket), active: make(map[string]int)}
 }
 func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/hosts/{host}/instances/{name}/exec-session", s.issue)
@@ -65,7 +68,7 @@ func (s *Service) reserve(t ticket) (string, time.Time) {
 			count++
 		}
 	}
-	if count >= s.limits.PerUser {
+	if s.stopping || count >= s.limits.PerUser {
 		return "", time.Time{}
 	}
 	id := rand.Text()
@@ -80,7 +83,7 @@ func (s *Service) claim(id, actor string) (ticket, bool) {
 	defer s.mu.Unlock()
 	k := sha256.Sum256([]byte(id))
 	t, ok := s.pending[k]
-	if !ok || actor != t.actor {
+	if s.stopping || !ok || actor != t.actor {
 		return ticket{}, false
 	}
 	delete(s.pending, k)
@@ -96,6 +99,28 @@ func (s *Service) release(actor string) {
 	s.active[actor]--
 	if s.active[actor] == 0 {
 		delete(s.active, actor)
+	}
+	if s.stopping && len(s.active) == 0 {
+		close(s.drained)
+	}
+}
+
+// Drain waits for hijacked handlers (including end audits) after cancellation
+// of the server base context. Shutdown alone only waits for ordinary HTTP.
+func (s *Service) Drain(ctx context.Context) error {
+	s.mu.Lock()
+	if !s.stopping {
+		s.stopping = true
+		if len(s.active) == 0 {
+			close(s.drained)
+		}
+	}
+	s.mu.Unlock()
+	select {
+	case <-s.drained:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 

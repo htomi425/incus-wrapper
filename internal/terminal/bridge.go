@@ -51,7 +51,22 @@ func (p *stream) Write(data []byte) (int, error) {
 }
 
 func (p *stream) read(in *io.PipeWriter) {
-	defer func() { _ = in.Close() }()
+	// Keep reading close frames even if the SDK stops consuming stdin.
+	input := make(chan []byte, 16)
+	go func() {
+		defer func() { _ = in.Close() }()
+		for {
+			select {
+			case <-p.ctx.Done():
+				return
+			case data := <-input:
+				if _, err := in.Write(data); err != nil {
+					p.finish("input_closed")
+					return
+				}
+			}
+		}
+	}()
 	p.browser.SetReadLimit(64 << 10)
 	for {
 		kind, data, err := p.browser.ReadMessage()
@@ -63,8 +78,10 @@ func (p *stream) read(in *io.PipeWriter) {
 			if len(data) == 0 {
 				continue
 			}
-			if _, err = in.Write(data); err != nil {
-				p.finish("input_closed")
+			select {
+			case input <- data:
+			default:
+				p.finish("input_overflow")
 				return
 			}
 		} else {
@@ -83,7 +100,8 @@ func (p *stream) read(in *io.PipeWriter) {
 			}
 			select {
 			case p.resize <- msg:
-			case <-p.ctx.Done():
+			default:
+				p.finish("control_overflow")
 				return
 			}
 		}
@@ -96,7 +114,7 @@ func (p *stream) read(in *io.PipeWriter) {
 
 // Both v7.8.0 CLI handlers (cmd/incus/{exec,console}.go) send
 // InstanceExecControl with decimal string dimensions.
-func (p *stream) control(conn *websocket.Conn) {
+func (p *stream) control(conn *websocket.Conn, exec bool) {
 	for {
 		select {
 		case <-p.ctx.Done():
@@ -104,9 +122,30 @@ func (p *stream) control(conn *websocket.Conn) {
 		case msg := <-p.resize:
 			size := api.InstanceExecControl{Command: "window-resize", Args: map[string]string{"width": strconv.Itoa(int(msg.Cols)), "height": strconv.Itoa(int(msg.Rows))}}
 			if conn.SetWriteDeadline(time.Now().Add(5*time.Second)) != nil || conn.WriteJSON(size) != nil {
-				p.finish("resize_failed")
+				if exec {
+					p.drainOutput()
+				} else {
+					p.finish("resize_failed")
+				}
 				return
 			}
+		}
+	}
+}
+
+// Exec can close control before its final output. DataDone still ends the
+// bridge normally. Bound the grace period if the data socket also stalls.
+func (p *stream) drainOutput() {
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case <-p.ctx.Done():
+			return
+		case <-timer.C:
+			p.finish("resize_failed")
+			return
+		case <-p.resize:
 		}
 	}
 }
@@ -122,7 +161,7 @@ func (p *stream) open(server incus.InstanceServer, t ticket) (incus.Operation, e
 				return
 			}
 			go func() { _, _, _ = conn.ReadMessage(); p.finish("console_ended") }()
-			p.control(conn)
+			p.control(conn, false)
 			// Let the SDK send its detach frame after the last resize write.
 			close(disconnect)
 		}
@@ -134,7 +173,7 @@ func (p *stream) open(server incus.InstanceServer, t ticket) (incus.Operation, e
 	req := api.InstanceExecPost{Command: []string{"/bin/sh"}, Interactive: true, WaitForWS: true, Environment: map[string]string{"TERM": "xterm-256color"}, Width: 80, Height: 24}
 	op, err := server.ExecInstance(t.name, req, &incus.InstanceExecArgs{Stdin: p, Stdout: p, DataDone: done, Control: func(c *websocket.Conn) {
 		defer func() { _ = c.Close() }()
-		p.control(c)
+		p.control(c, true)
 	}})
 	if err == nil {
 		go func() {
@@ -151,7 +190,7 @@ func (p *stream) open(server incus.InstanceServer, t ticket) (incus.Operation, e
 func (s *Service) bridge(r *http.Request, t ticket, conn *websocket.Conn) string {
 	ctx, cancel := context.WithCancel(r.Context())
 	reader, writer := io.Pipe()
-	p := &stream{PipeReader: reader, browser: conn, ctx: ctx, resize: make(chan control, 1), activity: make(chan struct{}, 1), done: make(chan string, 1)}
+	p := &stream{PipeReader: reader, browser: conn, ctx: ctx, resize: make(chan control, 16), activity: make(chan struct{}, 1), done: make(chan string, 1)}
 	connected := make(chan struct{})
 	defer func() {
 		cancel()
