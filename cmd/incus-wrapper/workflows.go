@@ -97,7 +97,7 @@ func (d *dashboard) track(w http.ResponseWriter, r *http.Request) {
 		httpapi.Reject(w, 400, "invalid_id")
 		return
 	}
-	if _, err = v.load(client, ""); err != nil {
+	if _, err = v.load(client, r); err != nil {
 		httpapi.WriteError(w, problem(err))
 		return
 	}

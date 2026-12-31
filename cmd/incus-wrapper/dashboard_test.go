@@ -55,11 +55,16 @@ func (m *mockHost) serve(w http.ResponseWriter, r *http.Request) {
 	case "/":
 		resp.Metadata = []string{"/1.0"}
 	case "/1.0":
-		resp.Metadata = map[string]any{"auth": "trusted", "api_extensions": []string{"instances", "projects"}, "environment": map[string]string{"server_version": "7.8.0"}}
+		resp.Metadata = map[string]any{"auth": "trusted", "api_extensions": []string{"instances", "projects", "clustering", "network", "storage", "image_locations"}, "environment": map[string]string{"server_version": "7.8.0"}}
 	case "/1.0/profiles/default":
 		resp.Metadata = map[string]any{"name": "default", "devices": api.DevicesMap{"disk0": {"type": "disk", "path": "/", "size": "10GiB", "pool": "old"}, "lan0": {"type": "nic", "name": "eth0"}}}
 	case "/1.0/projects":
-		resp.Metadata = []string{"/1.0/projects/lab"}
+		resp.Metadata = []string{"/1.0/projects/lab", "/1.0/projects/dev"}
+	case "/1.0/cluster/members":
+		resp.Metadata = []string{"/1.0/cluster/members/node-a", "/1.0/cluster/members/node-b"}
+	case "/1.0/images", "/1.0/profiles", "/1.0/networks", "/1.0/storage-pools":
+		serveInventory(w, r)
+		return
 	case "/1.0/instances":
 		if r.Method == "POST" {
 			var req api.InstancesPost
