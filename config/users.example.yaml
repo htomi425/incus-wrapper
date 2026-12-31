@@ -1,0 +1,7 @@
+users:
+  - id: example-viewer
+    username: example
+    password_hash: "<replace with a bcrypt hash>"
+    enabled: false
+    role: viewer
+    allowed_hosts: [local-host]

@@ -3,28 +3,30 @@ package main
 import (
 	"embed"
 	"encoding/json"
+	"errors"
 	"flag"
 	"html/template"
 	"log"
 	"net/http"
+	"net/netip"
 	"runtime"
 	"time"
 
+	"github.com/htomi425/incus-wrapper/internal/auth"
 	"github.com/htomi425/incus-wrapper/internal/config"
 	"github.com/htomi425/incus-wrapper/internal/incuspool"
 )
 
-//go:embed index.html app.css
+//go:embed index.html login.html auth.js app.css
 var assets embed.FS
 
 var version = "dev"
 
-func handler() http.Handler {
+func handler(access *auth.Service) http.Handler {
 	page := template.Must(template.ParseFS(assets, "index.html"))
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; frame-ancestors 'none'")
-		if err := page.Execute(w, nil); err != nil {
+		if err := page.Execute(w, access.Configured()); err != nil {
 			log.Print(err)
 		}
 	})
@@ -37,7 +39,10 @@ func handler() http.Handler {
 			log.Print(err)
 		}
 	})
-	return mux
+	mux.HandleFunc("GET /assets/auth.js", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, assets, "auth.js")
+	})
+	return access.Handler(mux, template.Must(template.ParseFS(assets, "login.html")))
 }
 
 func main() {
@@ -50,7 +55,24 @@ func run() error {
 	path := flag.String("hosts", "", "path to external hosts YAML")
 	var opts config.Options
 	flag.BoolVar(&opts.DevAllowInsecureKeyPermissions, "dev-allow-insecure-key-permissions", false, "development only: allow loose client key permissions")
+	var settings auth.Options
+	flag.StringVar(&settings.UsersFile, "users", "", "path to external users YAML")
+	flag.StringVar(&settings.PublicOrigin, "public-origin", "", "browser-facing HTTPS origin")
+	flag.DurationVar(&settings.TTL, "session-ttl", 8*time.Hour, "absolute session lifetime")
+	flag.BoolVar(&settings.OperatorCanDelete, "operator-can-delete", false, "allow operators to delete instances")
+	proxy := flag.String("trusted-proxy", "", "exclusive login proxy IP that overwrites X-Real-IP")
 	flag.Parse()
+	if *proxy != "" {
+		ip, err := netip.ParseAddr(*proxy)
+		if err != nil || ip.Zone() != "" {
+			return errors.New("expected trusted proxy IP address")
+		}
+		settings.TrustedProxy = ip
+	}
+	access, err := auth.New(settings)
+	if err != nil {
+		return err
+	}
 	if *path != "" {
 		if opts.DevAllowInsecureKeyPermissions {
 			log.Print("WARNING: development key permission override enabled")
@@ -74,7 +96,7 @@ func run() error {
 		}
 	}
 	server := &http.Server{
-		Addr: ":8080", Handler: handler(),
+		Addr: ":8080", Handler: handler(access),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		IdleTimeout:       90 * time.Second,
