@@ -72,3 +72,7 @@ The hub first requests operation, logging and lifecycle events. Incus
 requires privileged access for logging. Only on HTTP 403 does the hub
 retry with operation and lifecycle events alone. If that fails, new
 mutations stay blocked until a subscription succeeds.
+
+If Incus has already discarded a tracked operation (HTTP 404), an
+operation event with `removed: true` and `outcome: "unknown"` clears
+the stale entry. A missing operation does not imply success.

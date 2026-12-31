@@ -258,3 +258,40 @@ func TestWaitRetriesAfterReconnect(t *testing.T) {
 		t.Fatal("recovery stopped without confirmation")
 	}
 }
+
+type reconnectWait struct {
+	incus.InstanceServer
+	hub   *Hub
+	calls int
+}
+
+func (s *reconnectWait) GetOperationWait(id string, timeout int) (*api.Operation, string, error) {
+	s.calls++
+	if s.calls == 1 {
+		s.hub.mu.Lock()
+		s.hub.online = true
+		s.hub.generation++
+		s.hub.mu.Unlock()
+		return &api.Operation{ID: id, StatusCode: api.Running}, "", nil
+	}
+	return nil, "", api.StatusErrorf(404, "expired")
+}
+
+func TestStalePollThenRemoval(t *testing.T) {
+	h := &Hub{
+		ctx: t.Context(), ops: map[string]Operation{"a": {ID: "a", StatusCode: api.Running}},
+		slots: make(chan struct{}, 1), waiting: map[string]bool{"a": true}, listeners: make(map[chan Event]struct{}),
+	}
+	srv := &reconnectWait{hub: h}
+	h.server = srv
+	feed, release := h.Subscribe()
+	defer release()
+	h.wait("a")
+	if srv.calls != 2 || len(h.Operations()) != 0 || h.waiting["a"] {
+		t.Fatal("stale poll stopped recovery")
+	}
+	e := nextEvent(t, feed, "operation")
+	if e.Payload != (Removal{ID: "a", Removed: true, Outcome: "unknown"}) {
+		t.Fatalf("unexpected payload: %#v", e.Payload)
+	}
+}

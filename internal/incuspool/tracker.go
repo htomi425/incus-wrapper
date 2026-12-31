@@ -6,6 +6,13 @@ import (
 	"github.com/lxc/incus/v7/shared/api"
 )
 
+// Removal signals a vanished operation without asserting success or failure.
+type Removal struct {
+	ID      string `json:"id"`
+	Removed bool   `json:"removed"`
+	Outcome string `json:"outcome"`
+}
+
 // Operations returns a copy of active and recently completed operations.
 func (h *Hub) Operations() []Operation {
 	h.mu.Lock()
@@ -51,7 +58,7 @@ func (h *Hub) recordLocked(op api.Operation) {
 }
 
 // One bounded long poll per unfinished operation. After reconnect, require a successful
-// poll or a terminal result before retiring the worker. The timeout fits the pool HTTP limit.
+// poll begun on the current connection or a terminal result before retiring the worker. The timeout fits the pool HTTP limit.
 func (h *Hub) fallbackLocked(id string) {
 	if h.ctx.Err() != nil || h.waiting[id] || h.ops[id].StatusCode.IsFinal() {
 		return
@@ -67,17 +74,21 @@ func (h *Hub) wait(id string) {
 			return
 		case h.slots <- struct{}{}:
 		}
+		h.mu.Lock()
+		generation := h.generation
+		h.mu.Unlock()
 		op, _, err := h.server.GetOperationWait(id, 5)
 		<-h.slots
 		h.mu.Lock()
-		if err == nil {
+		sameStream := generation == h.generation
+		if err == nil && (sameStream || op.StatusCode.IsFinal()) {
 			h.recordLocked(*op)
 		}
-		if api.StatusErrorCheck(err, 404) && !h.ops[id].StatusCode.IsFinal() {
-			delete(h.ops, id)
+		if sameStream && api.StatusErrorCheck(err, 404) {
+			h.removeOperationLocked(id)
 		}
 		current, ok := h.ops[id]
-		done := !ok || current.StatusCode.IsFinal() || (h.online && err == nil)
+		done := !ok || current.StatusCode.IsFinal() || (sameStream && h.online && err == nil)
 		if done {
 			delete(h.waiting, id)
 		}
@@ -91,4 +102,13 @@ func (h *Hub) wait(id string) {
 			return
 		}
 	}
+}
+
+func (h *Hub) removeOperationLocked(id string) {
+	current, ok := h.ops[id]
+	if !ok || current.StatusCode.IsFinal() {
+		return
+	}
+	delete(h.ops, id)
+	h.publishLocked(Event{Type: api.EventTypeOperation, Timestamp: time.Now(), Payload: Removal{ID: id, Removed: true, Outcome: "unknown"}})
 }
