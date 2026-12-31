@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -70,6 +71,7 @@ func New(hosts []config.Host, opts config.Options) *Pool {
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &Pool{ctx: ctx, cancel: cancel, hosts: make(map[string]*entry), opts: opts}
 	for _, h := range hosts {
+		h.Tags = slices.Clone(h.Tags)
 		p.hosts[h.ID] = &entry{host: h}
 	}
 	return p
@@ -186,4 +188,38 @@ func verifyPin(pin string) func(tls.ConnectionState) error {
 		}
 		return errors.New("server certificate fingerprint mismatch")
 	}
+}
+
+// HostInfo is the public subset of registry configuration. Reading it never
+// dials a host or exposes endpoints, sockets or credential paths.
+type HostInfo struct {
+	ID             string   `json:"id"`
+	DisplayName    string   `json:"display_name"`
+	Mode           string   `json:"mode"`
+	DefaultProject string   `json:"default_project"`
+	ReadOnly       bool     `json:"read_only"`
+	Tags           []string `json:"tags"`
+}
+
+func (p *Pool) Host(id string) (HostInfo, bool) {
+	e, ok := p.hosts[id]
+	if !ok {
+		return HostInfo{}, false
+	}
+	h := e.host
+	project := h.DefaultProject
+	if project == "" {
+		project = api.ProjectDefaultName
+	}
+	return HostInfo{ID: id, DisplayName: h.DisplayName, Mode: h.Mode, DefaultProject: project, ReadOnly: h.ReadOnly, Tags: slices.Clone(h.Tags)}, true
+}
+
+// Hosts returns snapshots in ID order. HTTP callers must filter by user.
+func (p *Pool) Hosts() []HostInfo {
+	out := make([]HostInfo, 0, len(p.hosts))
+	for _, id := range slices.Sorted(maps.Keys(p.hosts)) {
+		h, _ := p.Host(id)
+		out = append(out, h)
+	}
+	return out
 }
