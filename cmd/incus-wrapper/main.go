@@ -3,10 +3,12 @@ package main
 import (
 	"embed"
 	"encoding/json"
+	"errors"
 	"flag"
 	"html/template"
 	"log"
 	"net/http"
+	"net/netip"
 	"runtime"
 	"time"
 
@@ -58,7 +60,15 @@ func run() error {
 	flag.StringVar(&settings.PublicOrigin, "public-origin", "", "browser-facing HTTPS origin")
 	flag.DurationVar(&settings.TTL, "session-ttl", 8*time.Hour, "absolute session lifetime")
 	flag.BoolVar(&settings.OperatorCanDelete, "operator-can-delete", false, "allow operators to delete instances")
+	proxy := flag.String("trusted-proxy", "", "exclusive login proxy IP that overwrites X-Real-IP")
 	flag.Parse()
+	if *proxy != "" {
+		ip, err := netip.ParseAddr(*proxy)
+		if err != nil || ip.Zone() != "" {
+			return errors.New("expected trusted proxy IP address")
+		}
+		settings.TrustedProxy = ip
+	}
 	access, err := auth.New(settings)
 	if err != nil {
 		return err

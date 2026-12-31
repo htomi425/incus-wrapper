@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"net/http"
 	"net/netip"
 	"sync"
 	"time"
@@ -71,12 +72,30 @@ type window struct {
 	count int
 }
 
-// Trust only the immediate peer. Untrusted forwarding headers cannot reset a limit.
-func (s *Service) allowAttempt(remote string) bool {
-	key := "unknown"
-	if peer, err := netip.ParseAddrPort(remote); err == nil {
-		key = peer.Addr().Unmap().String()
+// The dedicated proxy must overwrite X-Real-IP. Reject ambiguity rather
+// than pooling all users into one quota when the proxy is misconfigured.
+func (s *Service) clientIP(r *http.Request) (netip.Addr, bool) {
+	peer, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil {
+		return netip.Addr{}, false
 	}
+	ip := peer.Addr().Unmap()
+	if !s.opts.TrustedProxy.IsValid() {
+		return ip, true
+	}
+	values := r.Header.Values("X-Real-IP")
+	if ip != s.opts.TrustedProxy || len(values) != 1 {
+		return netip.Addr{}, false
+	}
+	ip, err = netip.ParseAddr(values[0])
+	if err != nil || ip.Zone() != "" {
+		return netip.Addr{}, false
+	}
+	return ip.Unmap(), true
+}
+
+func (s *Service) allowAttempt(ip netip.Addr) bool {
+	key := ip.String()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()

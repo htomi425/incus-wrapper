@@ -88,10 +88,11 @@ copy only the part after the colon. Use a password of at most 72 bytes.
 Accepted bcrypt costs are 10 through 14. Set `enabled: true` explicitly.
 
 ```sh
-go run ./cmd/incus-wrapper -users /run/secrets/users.yaml -public-origin https://ui.example.org
+go run ./cmd/incus-wrapper -users /run/secrets/users.yaml -public-origin https://ui.example.org -trusted-proxy 192.0.2.10
 ```
 
-Use the exact external HTTPS origin without a trailing slash. Open
+Set the external HTTPS origin without a trailing slash. Hostnames are
+lowercased and the default HTTPS port is omitted. Open
 `/login` through that origin. Restart to reload users and revoke all
 sessions. Session lifetimes are absolute (default `-session-ttl 8h`).
 Cookies are Secure, HttpOnly and SameSite=Lax. The login page supplies
@@ -105,7 +106,13 @@ unless `-operator-can-delete` enables operator deletion. Omitting
 `allowed_hosts` permits all hosts. An empty list permits none, including
 for admins. These rules gate future handlers and do not enable operations.
 
-The server limits login attempts to 10 per minute per immediate peer IP,
-with four concurrent password checks. Clients behind a single proxy share
-its quota. Forwarded IP headers are ignored. Sessions and limits are
+When using a reverse proxy, set `-trusted-proxy` to its actual peer IP as
+seen by the service. Configure it to overwrite `X-Real-IP` with the verified
+client IP. Only that proxy can submit login requests, and missing, multiple
+or malformed addresses are rejected. Keep the listener inaccessible to
+untrusted peers. Without the flag the immediate peer IP is used and
+forwarding headers are ignored. This mode is for direct connections.
+
+The server limits validly formatted login attempts to 10 per minute per
+client IP with four concurrent password checks. Sessions and limits are
 process-local. Run one replica.

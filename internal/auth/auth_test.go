@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +23,8 @@ const mePath = "/api/v1/auth/me"
 const logoutPath = "/api/v1/auth/logout"
 const instances = "/api/v1/hosts/alpha/instances"
 
+const userYAML = "users:\n  - id: 1\n    username: sample\n    role: operator\n    enabled: true\n    allowed_hosts: [alpha]\n    password_hash: %s\n"
+
 func setup(t *testing.T) (*Service, http.Handler, string) {
 	t.Helper()
 	pass := token()
@@ -30,7 +33,7 @@ func setup(t *testing.T) (*Service, http.Handler, string) {
 		t.Fatal(err)
 	}
 	file := filepath.Join(t.TempDir(), "users.yaml")
-	users := fmt.Sprintf("users:\n  - id: 1\n    username: sample\n    role: operator\n    enabled: true\n    allowed_hosts: [alpha]\n    password_hash: %s\n", hash)
+	users := fmt.Sprintf(userYAML, hash)
 	if err := os.WriteFile(file, []byte(users), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +157,7 @@ func TestAccess(t *testing.T) {
 		{Viewer, "PUT", instances + "/a", 403}, {Operator, "DELETE", instances + "/a/snapshots/b", 204},
 	} {
 		t.Run(string(tc.role)+tc.method+tc.path, func(t *testing.T) {
-			c := &http.Cookie{Name: sessionCookie, Value: token()}
+			c := &http.Cookie{Name: sessionCookie, Value: token(), Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode}
 			csrf := token()
 			s.store.replace("", c.Value, session{User: User{ID: "u", Role: tc.role, AllowedHosts: []string{"alpha"}}, CSRF: csrf, Expires: time.Now().Add(time.Hour)})
 			status(t, request(h, tc.method, tc.path, "", csrf, origin, c), tc.want)
@@ -168,7 +171,7 @@ func TestAccess(t *testing.T) {
 		})
 	}
 	s.opts.OperatorCanDelete = true
-	c := &http.Cookie{Name: sessionCookie, Value: token()}
+	c := &http.Cookie{Name: sessionCookie, Value: token(), Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode}
 	csrf := token()
 	s.store.replace("", c.Value, session{User: User{ID: "u", Role: Operator}, CSRF: csrf, Expires: time.Now().Add(time.Hour)})
 	status(t, request(testHandler(s), "DELETE", instances+"/a", "", csrf, origin, c), 204)
@@ -182,22 +185,24 @@ func TestRateAndDisabled(t *testing.T) {
 	pre := getCookie(t, request(h, "GET", "/login", "", "", ""), loginCookie)
 	body := fmt.Sprintf(`{"username":"sample","password":%q}`, pass)
 	status(t, request(h, "POST", loginPath, body, pre.Value, origin, pre), 401)
-	for range 9 {
+	for range 12 {
 		status(t, request(h, "POST", loginPath, "{}", pre.Value, origin, pre), 400)
+	}
+	for range 9 {
+		if !s.allowAttempt(netip.MustParseAddr("192.0.2.1")) {
+			t.Fatal("quota exhausted too early")
+		}
 	}
 	status(t, request(h, "POST", loginPath, body, pre.Value, origin, pre), 429)
 	s.now = func() time.Time { return time.Now().Add(time.Minute) }
-	status(t, request(h, "POST", loginPath, "{}", pre.Value, origin, pre), 400)
+	status(t, request(h, "POST", loginPath, body, pre.Value, origin, pre), 401)
 }
 
 func TestUsersFile(t *testing.T) {
 	s, _, _ := setup(t)
-	data, err := os.ReadFile(s.opts.UsersFile)
-	if err != nil {
-		t.Fatal(err)
-	}
+	data := fmt.Sprintf(userYAML, s.users["sample"].Hash)
 	for _, replacement := range []string{"null", "[null]", "[1]", "alpha"} {
-		if err := os.WriteFile(s.opts.UsersFile, []byte(strings.Replace(string(data), "[alpha]", replacement, 1)), 0600); err != nil {
+		if err := os.WriteFile(s.opts.UsersFile, []byte(strings.Replace(data, "[alpha]", replacement, 1)), 0600); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := New(s.opts); err == nil {
@@ -205,7 +210,7 @@ func TestUsersFile(t *testing.T) {
 		}
 	}
 	for _, change := range [][2]string{{"operator", "root"}, {"password_hash", "password"}, {"enabled", "enable"}, {"allowed_hosts: [alpha]", "allowed_hosts: []"}} {
-		if err := os.WriteFile(s.opts.UsersFile, []byte(strings.Replace(string(data), change[0], change[1], 1)), 0600); err != nil {
+		if err := os.WriteFile(s.opts.UsersFile, []byte(strings.Replace(data, change[0], change[1], 1)), 0600); err != nil {
 			t.Fatal(err)
 		}
 		service, err := New(s.opts)
@@ -213,8 +218,61 @@ func TestUsersFile(t *testing.T) {
 			if err != nil || service.users["sample"].AllowsHost("alpha") {
 				t.Fatal("empty allowlist should deny all hosts")
 			}
-		} else if !errors.Is(err, invalidUsers) {
+		} else if !errors.Is(err, errInvalidUsers) {
 			t.Fatal("invalid users file accepted")
+		}
+	}
+}
+
+func TestTrustedProxy(t *testing.T) {
+	s, _, _ := setup(t)
+	r := httptest.NewRequest("POST", loginPath, nil)
+	r.RemoteAddr = "192.0.2.2:1234"
+	r.Header.Set("X-Real-IP", "192.0.2.3")
+	if ip, ok := s.clientIP(r); !ok || ip.String() != "192.0.2.2" {
+		t.Fatal("trusted unsolicited header")
+	}
+	s.opts.TrustedProxy = netip.MustParseAddr("192.0.2.2")
+	for _, client := range []string{"192.0.2.3", "192.0.2.4"} {
+		r.Header.Set("X-Real-IP", client)
+		ip, ok := s.clientIP(r)
+		if !ok || ip.String() != client {
+			t.Fatal("client address lost")
+		}
+		for range 10 {
+			if !s.allowAttempt(ip) {
+				t.Fatal("shared quota")
+			}
+		}
+		if s.allowAttempt(ip) {
+			t.Fatal("quota not enforced")
+		}
+	}
+	r.Header.Add("X-Real-IP", "192.0.2.5")
+	if _, ok := s.clientIP(r); ok {
+		t.Fatal("duplicate accepted")
+	}
+	r.Header.Del("X-Real-IP")
+	if _, ok := s.clientIP(r); ok {
+		t.Fatal("missing address accepted")
+	}
+	r.RemoteAddr = "192.0.2.6:1234"
+	r.Header.Set("X-Real-IP", "192.0.2.3")
+	if _, ok := s.clientIP(r); ok {
+		t.Fatal("wrong peer accepted")
+	}
+}
+
+func TestCanonicalOrigin(t *testing.T) {
+	for input, want := range map[string]string{
+		"https://UI.example.org:443":  origin,
+		"https://UI.example.org:8443": origin + ":8443",
+		"https://[::1]:443":           "https://[::1]",
+		"https://example.org:65536":   "", "http://example.org": "", "https://example.org/path": "", "https://user@example.org": "",
+	} {
+		got, err := canonicalOrigin(input)
+		if got != want || (err != nil) != (want == "") {
+			t.Errorf("unexpected origin for %q", input)
 		}
 	}
 }

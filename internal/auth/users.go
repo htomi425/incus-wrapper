@@ -3,10 +3,12 @@ package auth
 
 import (
 	"errors"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -43,12 +45,13 @@ type account struct {
 
 type Options struct {
 	UsersFile         string
+	TrustedProxy      netip.Addr
 	PublicOrigin      string
 	TTL               time.Duration
 	OperatorCanDelete bool
 }
 
-var invalidUsers = errors.New("invalid users file: check the schema, roles, unique IDs, usernames and bcrypt hashes")
+var errInvalidUsers = errors.New("invalid users file: check the schema, roles, unique IDs, usernames and bcrypt hashes")
 var bcryptFormat = regexp.MustCompile(`^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$`)
 
 func loadUsers(path string) (map[string]account, error) {
@@ -60,29 +63,29 @@ func loadUsers(path string) (map[string]account, error) {
 		Users []*account `yaml:"users"`
 	}
 	if yaml.Load(data, &docs, yaml.WithAllDocuments(), yaml.WithKnownFields()) != nil || len(docs) != 1 || len(docs[0].Users) == 0 {
-		return nil, invalidUsers
+		return nil, errInvalidUsers
 	}
 	users := make(map[string]account)
 	ids := make(map[string]bool)
 	for _, a := range docs[0].Users {
 		if a == nil || !validName(a.ID) || !validName(a.Username) || ids[a.ID] || users[a.Username].ID != "" {
-			return nil, invalidUsers
+			return nil, errInvalidUsers
 		}
 		if a.Role != Viewer && a.Role != Operator && a.Role != Admin {
-			return nil, invalidUsers
+			return nil, errInvalidUsers
 		}
 		cost, err := bcrypt.Cost([]byte(a.Hash))
 		if err != nil || cost < 10 || cost > 14 || !bcryptFormat.MatchString(a.Hash) {
-			return nil, invalidUsers
+			return nil, errInvalidUsers
 		}
 		if a.Hosts.Kind != 0 {
 			if a.Hosts.Kind != yaml.SequenceNode {
-				return nil, invalidUsers
+				return nil, errInvalidUsers
 			}
 			a.AllowedHosts = []string{}
 			for _, node := range a.Hosts.Content {
 				if node.ShortTag() != "!!str" || !validName(node.Value) {
-					return nil, invalidUsers
+					return nil, errInvalidUsers
 				}
 				a.AllowedHosts = append(a.AllowedHosts, node.Value)
 			}
@@ -103,10 +106,12 @@ func New(opts Options) (*Service, error) {
 	if opts.UsersFile == "" {
 		return s, nil
 	}
-	u, err := url.Parse(opts.PublicOrigin)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || opts.PublicOrigin != "https://"+u.Host {
-		return nil, errors.New("public origin must be an HTTPS origin without a path")
+	origin, err := canonicalOrigin(opts.PublicOrigin)
+	if err != nil {
+		return nil, err
 	}
+	s.opts.PublicOrigin = origin
+	s.opts.TrustedProxy = opts.TrustedProxy.Unmap()
 	s.users, err = loadUsers(opts.UsersFile)
 	if err != nil {
 		return nil, err
@@ -119,3 +124,34 @@ func New(opts Options) (*Service, error) {
 	return s, nil
 }
 func (s *Service) Configured() bool { return len(s.users) > 0 }
+
+func canonicalOrigin(raw string) (string, error) {
+	invalid := errors.New("public origin must be an HTTPS origin without a path")
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || strings.ContainsAny(raw, "#%") || strings.HasSuffix(u.Host, ":") {
+		return "", invalid
+	}
+	host := strings.ToLower(u.Hostname())
+	if ip, err := netip.ParseAddr(host); err == nil {
+		host = ip.String()
+		if ip.Is6() {
+			host = "[" + host + "]"
+		}
+	} else {
+		for _, r := range host {
+			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '.') {
+				return "", invalid
+			}
+		}
+	}
+	if p := u.Port(); p != "" {
+		port, err := strconv.ParseUint(p, 10, 16)
+		if err != nil || port == 0 {
+			return "", invalid
+		}
+		if port != 443 {
+			host += ":" + strconv.FormatUint(port, 10)
+		}
+	}
+	return "https://" + host, nil
+}

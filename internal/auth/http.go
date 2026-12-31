@@ -95,7 +95,7 @@ func (s *Service) Handler(next http.Handler, page *template.Template) http.Handl
 		sess, ok := s.store.lookup(readCookie(r, sessionCookie), s.now())
 		if !ok {
 			if r.Method == "GET" && r.URL.Path == "/" {
-				http.Redirect(w, r, "/login", 303)
+				http.Redirect(w, r, "/login", http.StatusSeeOther)
 				return
 			}
 			reject(w, 401, "unauthenticated")
@@ -132,9 +132,9 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		reject(w, 403, "csrf_denied")
 		return
 	}
-	if !s.allowAttempt(r.RemoteAddr) {
-		w.Header().Set("Retry-After", "60")
-		reject(w, 429, "rate_limited")
+	ip, ok := s.clientIP(r)
+	if !ok {
+		reject(w, 403, "invalid_peer")
 		return
 	}
 	media, _, parseErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -150,6 +150,11 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&body) != nil || decoder.Decode(new(any)) != io.EOF || body.Password == "" || len(body.Password) > 72 {
 		reject(w, 400, "invalid_login")
+		return
+	}
+	if !s.allowAttempt(ip) {
+		w.Header().Set("Retry-After", "60")
+		reject(w, 429, "rate_limited")
 		return
 	}
 	select {
