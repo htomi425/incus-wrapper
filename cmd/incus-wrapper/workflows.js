@@ -32,7 +32,15 @@
       throw error;
     }
     const {data} = await res.json();
-    return data;
+    if (res.status !== 202) return data;
+
+    // The API returns an identifier, never a URL to follow. Accept one
+    // opaque segment and bind polling to the host that accepted the POST.
+    if (data.host_id !== host || !/^[A-Za-z0-9_-]{1,128}$/.test(data.operation?.id ?? "")) {
+      throw new Error("Invalid accepted operation");
+    }
+    const endpoint = api + "/operations/" + data.operation.id + query(data.project);
+    return {...data, pollStatus: async () => responseData(await fetch(endpoint, options()))};
   }
 
   async function mutationOptions(body, method = "POST") {
@@ -49,7 +57,7 @@
   }
 
   // Poll only the returned operation. A lost response must never replay a mutation.
-  function track({operation, project: selected}, destination) {
+  function track({operation, project: selected, pollStatus}, destination) {
     const title = tracking.querySelector("#outcome");
     const bar = tracking.querySelector("progress");
     const link = tracking.querySelector("#result-link");
@@ -58,7 +66,6 @@
     tracking.hidden = false;
     tracking.scrollIntoView({block: "nearest"});
     link.hidden = true;
-    const path = api + "/operations/" + encodeURIComponent(operation.id) + query(selected);
     const status = {200: "Completed", 400: "Failed", 401: "Canceled"};
     let failures = 0;
     function update(op) {
@@ -82,7 +89,7 @@
     }
     async function poll() {
       try {
-        const op = await responseData(await fetch(path, options()));
+        const op = await pollStatus();
         failures = 0;
         update(op);
       } catch (error) {
