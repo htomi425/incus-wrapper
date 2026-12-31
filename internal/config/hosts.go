@@ -69,7 +69,7 @@ func LoadHosts(path string, opts Options) ([]Host, error) {
 			}
 		}
 		hosts[i] = h.Host
-		if strings.TrimSpace(h.ID) == "" || h.ID != strings.TrimSpace(h.ID) || seen[h.ID] {
+		if h.ID == "." || h.ID == ".." || strings.TrimSpace(h.ID) == "" || h.ID != strings.TrimSpace(h.ID) || seen[h.ID] {
 			return nil, fmt.Errorf("hosts[%d]: missing, invalid or duplicate id", i)
 		}
 		seen[h.ID] = true

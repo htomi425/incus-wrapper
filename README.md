@@ -68,7 +68,9 @@ A missing subscription blocks new mutations. In-flight operations use
 bounded Incus wait requests during outages. Reconnection refreshes
 operations and accessible resource lists. Slow subscribers must subscribe
 again and refresh state. Event payloads omit raw logs, operation metadata
-and credentials. The browser event endpoint is not yet exposed.
+and credentials. Forward WebSocket upgrades for `GET /ws/events` through
+the reverse proxy. Authenticated browsers receive project-scoped change
+notifications and fetch fresh data over HTTP.
 
 The hub first requests operation, logging and lifecycle events. Incus
 requires privileged access for logging. Only on HTTP 403 does the hub

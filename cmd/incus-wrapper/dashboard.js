@@ -21,6 +21,12 @@ for (const field of document.querySelectorAll("#search-box, #status, #kind")) {
   field.addEventListener("input", filterRows);
 }
 
+if (searchBox) {
+  filterRows();
+  // History navigation can restore form values without emitting input.
+  window.addEventListener("pageshow", () => setTimeout(filterRows, 0));
+}
+
 const feed = document.querySelector("#feed");
 if (feed) watchOperations(feed);
 
@@ -48,7 +54,7 @@ function watchOperations(panel) {
     loading = true;
     pending = false;
     try {
-      const response = await fetch(location.href, {cache: "no-store"});
+      const response = await fetch(location.href, {cache: "no-store", signal: AbortSignal.timeout(90000)});
       if (response.status === 401) return location.replace("/login");
       if (!response.ok) throw new Error();
       const doc = new DOMParser().parseFromString(await response.text(), "text/html");
@@ -102,13 +108,18 @@ function watchOperations(panel) {
     button.disabled = true;
     error.textContent = "";
     try {
-      const me = await fetch("/api/v1/auth/me");
+      const me = await fetch("/api/v1/auth/me", {signal: AbortSignal.timeout(15000)});
       if (me.status === 401) return location.replace("/login");
       if (!me.ok) throw new Error();
       const {data} = await me.json();
       const path = "/api/v1/hosts/" + encodeURIComponent(host) + "/operations/" +
         encodeURIComponent(button.dataset.cancel) + "/cancel?" + new URLSearchParams({project});
-      const result = await fetch(path, {method: "POST", headers: {"X-CSRF-Token": data.csrf_token}});
+      // Allow sequential discovery, project validation, hub readiness and
+      // cancellation requests to finish. Never automatically replay this POST.
+      const result = await fetch(path, {
+        method: "POST", headers: {"X-CSRF-Token": data.csrf_token},
+        signal: AbortSignal.timeout(130000),
+      });
       if (!result.ok) error.textContent = result.status === 409 ?
         "This operation can no longer be canceled." : "Cancellation was denied or failed.";
     } catch {
