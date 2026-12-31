@@ -237,3 +237,34 @@ func TestProxy(t *testing.T) {
 		})
 	}
 }
+
+func TestTypeAheadBeforeAttach(t *testing.T) {
+	input := make(chan []byte, 1)
+	p := stream{resize: make(chan control, 1)}
+	for i := range uint16(120) {
+		if !queueInput(input, []byte{byte(i)}) {
+			t.Fatal("short burst rejected")
+		}
+		p.queueResize(control{Type: "resize", Cols: i + 1, Rows: 24})
+	}
+	if msg := <-p.resize; msg.Cols != 120 || msg.Rows != 24 {
+		t.Fatal("stale dimensions")
+	}
+	data := <-input
+	if len(data) != 120 {
+		t.Fatal("lost input")
+	}
+	for i, b := range data {
+		if int(b) != i {
+			t.Fatal("reordered bytes")
+		}
+	}
+	for range 16 {
+		if !queueInput(input, make([]byte, 64<<10)) {
+			t.Fatal("premature overflow")
+		}
+	}
+	if queueInput(input, []byte{1}) {
+		t.Fatal("input over byte limit")
+	}
+}

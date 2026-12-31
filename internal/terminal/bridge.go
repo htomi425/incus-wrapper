@@ -50,9 +50,34 @@ func (p *stream) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
+const maxPendingInput = 1 << 20
+
+// The browser reader is the only producer for these single-slot channels.
+// Once it takes a pending value, the replacement send cannot block.
+func queueInput(input chan []byte, data []byte) bool {
+	select {
+	case pending := <-input:
+		if len(data) > maxPendingInput-len(pending) {
+			return false
+		}
+		data = append(pending, data...)
+	default:
+	}
+	input <- data
+	return true
+}
+
+func (p *stream) queueResize(msg control) {
+	select {
+	case <-p.resize:
+	default:
+	}
+	p.resize <- msg
+}
+
 func (p *stream) read(in *io.PipeWriter) {
 	// Keep reading close frames even if the SDK stops consuming stdin.
-	input := make(chan []byte, 16)
+	input := make(chan []byte, 1)
 	go func() {
 		defer func() { _ = in.Close() }()
 		for {
@@ -78,9 +103,7 @@ func (p *stream) read(in *io.PipeWriter) {
 			if len(data) == 0 {
 				continue
 			}
-			select {
-			case input <- data:
-			default:
+			if !queueInput(input, data) {
 				p.finish("input_overflow")
 				return
 			}
@@ -98,12 +121,7 @@ func (p *stream) read(in *io.PipeWriter) {
 				p.finish("invalid_control")
 				return
 			}
-			select {
-			case p.resize <- msg:
-			default:
-				p.finish("control_overflow")
-				return
-			}
+			p.queueResize(msg)
 		}
 		select {
 		case p.activity <- struct{}{}:
@@ -190,7 +208,7 @@ func (p *stream) open(server incus.InstanceServer, t ticket) (incus.Operation, e
 func (s *Service) bridge(r *http.Request, t ticket, conn *websocket.Conn) string {
 	ctx, cancel := context.WithCancel(r.Context())
 	reader, writer := io.Pipe()
-	p := &stream{PipeReader: reader, browser: conn, ctx: ctx, resize: make(chan control, 16), activity: make(chan struct{}, 1), done: make(chan string, 1)}
+	p := &stream{PipeReader: reader, browser: conn, ctx: ctx, resize: make(chan control, 1), activity: make(chan struct{}, 1), done: make(chan string, 1)}
 	connected := make(chan struct{})
 	defer func() {
 		cancel()
