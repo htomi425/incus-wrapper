@@ -2,7 +2,7 @@
 
 (() => {
   const {host, project, instance} = document.body.dataset;
-  const api = "/api/v1/hosts/" + encodeURIComponent(host);
+  const api = "hosts/" + encodeURIComponent(host);
   const views = "/hosts/" + encodeURIComponent(host);
   const instancePath = "/instances/" + encodeURIComponent(instance);
   const detailPath = name => "/instances/" + encodeURIComponent(name) + (name === "new" ? "/detail" : "");
@@ -13,11 +13,11 @@
   const query = selected => "?" + new URLSearchParams({project: selected});
 
   async function request(path, options = {}) {
-    const url = new URL(path, location.origin);
-    if (url.origin !== location.origin || !url.pathname.startsWith("/api/v1/")) {
+    const hostPrefix = "/api/v1/" + api + "/";
+    if (path !== "auth/me" && !new URL("/api/v1/" + path, location.origin).pathname.startsWith(hostPrefix)) {
       throw new Error("Invalid API route");
     }
-    const res = await fetch(url, {
+    const res = await fetch("/api/v1/" + path, {
       ...options, mode: "same-origin", redirect: "error", signal: AbortSignal.timeout(90000),
     });
     if (res.status === 401) location.replace("/login");
@@ -39,7 +39,7 @@
   }
 
   async function mutate(path, body, method = "POST") {
-    const me = await request("/api/v1/auth/me");
+    const me = await request("auth/me");
     return request(api + path, {
       method, headers: {"Content-Type": "application/json", "X-CSRF-Token": me.csrf_token},
       body: JSON.stringify(body),
@@ -103,7 +103,10 @@
 
   function unlock() {
     if (wizard) wizard.inert = false;
-    else document.querySelector("#actions").querySelectorAll("button").forEach(b => b.disabled = false);
+    else document.querySelectorAll("#actions [data-busy]").forEach(b => {
+      b.disabled = false;
+      delete b.dataset.busy;
+    });
   }
 
   if (wizard) setupWizard();
@@ -267,7 +270,10 @@
     try {
       const result = await dispatch(input.value);
       dialog.close();
-      document.querySelectorAll("#actions button").forEach(b => b.disabled = true);
+      document.querySelectorAll("#actions button:enabled").forEach(b => {
+        b.dataset.busy = "true";
+        b.disabled = true;
+      });
       const path = action === "delete" && !snapshot ? "/instances" : detailPath(instance);
       track(result, views + path + query(project));
     } catch (error) {

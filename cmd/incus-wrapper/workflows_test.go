@@ -98,8 +98,24 @@ func TestViewerAndAdmin(t *testing.T) {
 	if strings.Contains(body, "data-action=") || !strings.Contains(body, "before-change") {
 		t.Fatal("viewer policy")
 	}
-	admin, _ := loginUI(t, "admin")
-	if strings.Count(admin.request("GET", detail, "", 200), `data-action="delete"`) != 2 {
+	admin, m := loginUI(t, "admin")
+	running := admin.request("GET", detail, "", 200)
+	if strings.Count(running, `data-action="delete"`) != 2 || !strings.Contains(running, `data-action="delete" disabled`) {
 		t.Fatal("missing guarded deletes")
+	}
+
+	for _, tc := range []struct {
+		state                         int32
+		stop, restart, start, blocked bool
+	}{
+		{113, true, true, false, true}, {110, true, false, false, true}, {102, false, false, true, false},
+	} {
+		m.state.Store(tc.state)
+		page := admin.request("GET", detail, "", 200)
+		for token, want := range map[string]bool{`data-action="stop"`: tc.stop, `data-action="force-stop"`: tc.stop, `data-action="restart"`: tc.restart, `Open terminal`: tc.restart, `data-action="start"`: tc.start, `data-action="delete" disabled`: tc.blocked} {
+			if strings.Contains(page, token) != want {
+				t.Errorf("state %d: %s", tc.state, token)
+			}
+		}
 	}
 }

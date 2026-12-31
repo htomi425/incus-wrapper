@@ -71,7 +71,7 @@
 {{if eq .Screen "instances"}}
 <div class="bar"><h1>Instances</h1>{{template "refresh"}}{{if .Writable}}<a class="btn primary" href="{{$base}}/instances/new?project={{.Project}}">+ Create instance</a>{{end}}</div>
 <div class="bar">{{template "search" "instances"}}
-<select class="select w-auto" aria-label="Status" id="status"><option value="">All statuses</option><option>Running</option><option>Stopped</option><option>Frozen</option><option>Error</option></select>
+<select class="select w-auto" aria-label="Status" id="status"><option value="">All statuses</option><option>Running</option><option>Ready</option><option>Stopped</option><option>Frozen</option><option>Error</option></select>
 <select class="select w-auto" aria-label="Type" id="kind"><option value="">All types</option><option value="container">Container</option><option value="virtual-machine">Virtual machine</option></select></div>
 <div class="panel overflow-x-auto"><table class="table"><thead><tr><th>Name</th><th>Type</th><th>Status</th>{{if .Cluster}}<th>Member</th>{{end}}<th>CPU limit</th><th>Memory limit</th></tr></thead>
 <tbody>{{range .Instances}}

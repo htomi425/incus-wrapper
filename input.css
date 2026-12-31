@@ -57,6 +57,6 @@
 #wizard legend { font-size:1.4rem; font-weight:700; margin-bottom:1rem; }
 #wizard fieldset p { color:#515977; }
 #wizard :is(input,select) { display:block; width:100%; margin-top:.4rem; }
-#pty { height:clamp(20rem,68dvh,80rem); padding:1rem; background:#101524; }
-#pty .xterm { height:100%; }
+#pty { height:clamp(20rem,68dvh,80rem); background:#101524; }
+#pty .xterm { height:100%; padding:1rem; }
 #subject,#operation-id { overflow-wrap:anywhere; }

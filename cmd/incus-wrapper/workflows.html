@@ -65,14 +65,19 @@
 {{if .CanOperate}}
 <div class="mt-5 flex flex-wrap items-center gap-3">
 {{if eq .Instance.Code 102}}<button class="btn primary" data-action="start">Start</button>{{end}}
-{{if eq .Instance.Code 103}}
+{{if eq .Instance.Code 103 113 110}}
 <button class="btn btn-outline" data-action="stop">Stop</button>
+{{if ne .Instance.Code 110}}
 <button class="btn btn-outline" data-action="restart">Restart</button>
 {{if .Writable}}
 <a class="btn btn-outline" href="/hosts/{{segment .Host}}/instances/{{segment .Instance.Name}}/terminal?project={{.Project}}" target="_blank" rel="noopener noreferrer">Open terminal ↗</a>
-<button class="btn warning" data-action="force-stop">⚠ Force stop</button>
 {{end}}{{end}}
-{{if .CanDelete}}<button class="btn danger" data-action="delete">Delete instance</button>{{end}}
+{{if .Writable}}<button class="btn warning" data-action="force-stop">⚠ Force stop</button>
+{{end}}{{end}}
+{{if .CanDelete}}
+<button class="btn danger" data-action="delete" {{if ne .Instance.Code 102}}disabled aria-describedby="stop-first"{{end}}>Delete instance</button>
+{{if ne .Instance.Code 102}}<span id="stop-first" class="text-sm">Stop the instance before deleting it.</span>{{end}}
+{{end}}
 </div>
 {{end}}
 {{template "progress"}}

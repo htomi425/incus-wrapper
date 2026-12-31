@@ -136,6 +136,7 @@ func applyDevices(req *api.InstancesPost, inherited api.DevicesMap) error {
 				// A managed network selects the backend and parent itself.
 				delete(device, "nictype")
 				delete(device, "parent")
+				delete(device, "mtu")
 			}
 			maps.Copy(device, changes)
 			overrides[match] = device

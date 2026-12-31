@@ -30,6 +30,7 @@ const site = "https://ui.example.org"
 type mockHost struct {
 	canceled   atomic.Bool
 	progress   atomic.Int32
+	state      atomic.Int32
 	notify     chan struct{}
 	created    chan api.InstancesPost
 	saved      chan api.InstanceSnapshotsPost
@@ -41,6 +42,9 @@ func (m *mockHost) serve(w http.ResponseWriter, r *http.Request) {
 	resp := api.ResponseRaw{Type: api.SyncResponse, Metadata: []string{}}
 	app := api.Instance{Name: "web-01", Project: "lab", Type: "container", StatusCode: api.Running, Location: "member-01", ExpandedConfig: api.ConfigMap{"limits.cpu": "2", "limits.memory": "4GiB", "user.secret": "private-marker"}}
 	op := api.Operation{ID: "job-1", Description: "Copying instance", StatusCode: api.Running, MayCancel: true, Metadata: map[string]any{"fds": "private-marker", "progress": map[string]int32{"percent": m.progress.Load()}}}
+	if state := m.state.Load(); state != 0 {
+		app.StatusCode = api.StatusCode(state)
+	}
 	if m.canceled.Load() {
 		op.StatusCode = api.Cancelled
 	}
