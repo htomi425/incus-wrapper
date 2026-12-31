@@ -59,7 +59,10 @@ func (w *shortWriter) Write(p []byte) (int, error) { w.calls++; return len(p) / 
 func TestIncompleteRecord(t *testing.T) {
 	w := &shortWriter{}
 	l := New(w)
-	if l.Write(Record{}) == nil || l.Write(Record{}) == nil || w.calls != 1 {
+	if l.Write(Record{}) == nil {
+		t.Fatal("short write accepted")
+	}
+	if l.Write(Record{}) == nil || w.calls != 1 {
 		t.Fatal("logger continued after short write")
 	}
 	t.Chdir(t.TempDir())
