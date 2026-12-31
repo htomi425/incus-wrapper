@@ -134,13 +134,21 @@ func canonicalOrigin(raw string) (string, error) {
 		return "", invalid
 	}
 	host := strings.ToLower(u.Hostname())
-	if ip, err := netip.ParseAddr(host); err == nil {
+	// Browsers discard a terminal dot for IPv4 but preserve it for DNS.
+	bare := strings.TrimSuffix(host, ".")
+	if ip, err := netip.ParseAddr(bare); err == nil {
 		host = ip.String()
 		if ip.Is6() {
 			host = "[" + host + "]"
 		}
 	} else {
-		for _, label := range strings.Split(strings.TrimSuffix(host, "."), ".") {
+		// Reject legacy numeric host forms that browsers reinterpret as IPv4.
+		labels := strings.Split(bare, ".")
+		last := labels[len(labels)-1]
+		if strings.Trim(last, "0123456789") == "" || (strings.HasPrefix(last, "0x") && strings.Trim(last[2:], "0123456789abcdef") == "") {
+			return "", invalid
+		}
+		for _, label := range labels {
 			if !dnsLabel.MatchString(label) {
 				return "", invalid
 			}

@@ -265,6 +265,10 @@ func TestTrustedProxy(t *testing.T) {
 
 func TestCanonicalOrigin(t *testing.T) {
 	for input, want := range map[string]string{
+		"https://192.0.2.1.:443":      "https://192.0.2.1",
+		"https://192.0.2.1.:8443":     "https://192.0.2.1:8443",
+		"https://127.1":               "",
+		"https://192.0.2.1..":         "",
 		"https://UI.example.org.:443": origin + ".",
 		"https://ui.example.org..":    "",
 		"https://UI.example.org:443":  origin,
