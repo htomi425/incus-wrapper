@@ -57,3 +57,22 @@ and key and TLS 1.3 or later. Fingerprint mode trusts exactly the pinned
 leaf certificate in place of CA and hostname verification. Restart after
 rotating credentials. Unix sockets grant powerful access and require
 explicit configuration. No host operations are exposed to the browser.
+
+## Events and operations
+
+Each connected host shares one event stream for its configured project.
+Use `Pool.Hub` and `Hub.Mutate` for authorized asynchronous changes.
+A missing subscription blocks new mutations. In-flight operations use
+bounded Incus wait requests during outages. Reconnection refreshes
+operations and accessible resource lists. Slow subscribers must subscribe
+again and refresh state. Event payloads omit raw logs, operation metadata
+and credentials. Browser access will require session and origin checks.
+
+The hub first requests operation, logging and lifecycle events. Incus
+requires privileged access for logging. Only on HTTP 403 does the hub
+retry with operation and lifecycle events alone. If that fails, new
+mutations stay blocked until a subscription succeeds.
+
+If Incus has already discarded a tracked operation (HTTP 404), an
+operation event with `removed: true` and `outcome: "unknown"` clears
+the stale entry. A missing operation does not imply success.

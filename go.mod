@@ -3,6 +3,7 @@ module github.com/htomi425/incus-wrapper
 go 1.27.5
 
 require (
+	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
 	github.com/lxc/incus/v7 v7.8.0
 	go.yaml.in/yaml/v4 v4.0.0
 )
@@ -23,7 +24,6 @@ require (
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/gorilla/securecookie v1.1.2 // indirect
-	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674 // indirect
 	github.com/klauspost/compress v1.21.0 // indirect
 	github.com/klauspost/pgzip v1.3.1 // indirect
 	github.com/kr/fs v0.1.0 // indirect

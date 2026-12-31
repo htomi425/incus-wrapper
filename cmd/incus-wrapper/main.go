@@ -64,12 +64,12 @@ func run() error {
 		defer pool.Close()
 		for i, h := range hosts {
 			go func() {
-				_, extensions, err := pool.Get(h.ID)
+				_, err := pool.Hub(h.ID)
 				if err != nil {
 					log.Printf("hosts[%d]: %v", i, err)
 					return
 				}
-				log.Printf("hosts[%d]: %d API extensions", i, len(extensions))
+				log.Printf("hosts[%d]: event hub started", i)
 			}()
 		}
 	}
