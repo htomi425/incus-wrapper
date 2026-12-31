@@ -165,3 +165,22 @@ func TestMutualTLS(t *testing.T) {
 		t.Fatal("expected a field-specific credential error without a file path")
 	}
 }
+
+func TestOfflineMetadata(t *testing.T) {
+	tags := []string{"first"}
+	p := New([]config.Host{{ID: "b", Mode: "cluster", ReadOnly: true, Tags: tags, DefaultProject: "lab"}, {ID: "a"}}, config.Options{})
+	defer p.Close()
+	tags[0] = "changed"
+	list := p.Hosts()
+	if len(list) != 2 || list[0].ID != "a" || list[0].DefaultProject != "default" {
+		t.Fatal("unexpected host list")
+	}
+	list[1].Tags[0] = "changed"
+	h, ok := p.Host("b")
+	if !ok || !h.ReadOnly || h.Mode != "cluster" || h.DefaultProject != "lab" || h.Tags[0] != "first" {
+		t.Fatal("invalid host snapshot")
+	}
+	if _, ok := p.Host("missing"); ok {
+		t.Fatal("unknown host accepted")
+	}
+}
