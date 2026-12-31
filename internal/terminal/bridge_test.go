@@ -18,12 +18,12 @@ import (
 )
 
 // Exercise the real v7 client, including its data and control callbacks.
-func daemon(t *testing.T, kind, secret, end string, resized chan struct{}) string {
+func daemon(t *testing.T, kind, secret, end string, resized chan struct{}) http.HandlerFunc {
 	var subscribed atomic.Bool
 	controlClosed := make(chan struct{})
 	unblock := make(chan struct{})
 	t.Cleanup(func() { close(unblock) })
-	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
 		response := api.ResponseRaw{Type: api.SyncResponse, Metadata: []string{}}
 		switch r.URL.Path {
 		case "/":
@@ -115,7 +115,12 @@ func daemon(t *testing.T, kind, secret, end string, resized chan struct{}) strin
 		if err := json.NewEncoder(w).Encode(response); err != nil {
 			t.Error(err)
 		}
-	}))
+	}
+}
+
+func unixServer(t *testing.T, handler http.HandlerFunc) string {
+	t.Helper()
+	srv := httptest.NewUnstartedServer(handler)
 	if err := srv.Listener.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +144,7 @@ func TestProxy(t *testing.T) {
 			if tc.end == "idle_timeout" {
 				idle = time.Second
 			}
-			f := setup(t, daemon(t, tc.kind, secret, tc.end, resized), idle)
+			f := setup(t, unixServer(t, daemon(t, tc.kind, secret, tc.end, resized)), idle)
 			body := `{"type":"` + tc.kind + `"}`
 			w := f.request("POST", endpoint, body, 200)
 			var response struct {
@@ -266,5 +271,106 @@ func TestTypeAheadBeforeAttach(t *testing.T) {
 	}
 	if queueInput(input, []byte{1}) {
 		t.Fatal("input over byte limit")
+	}
+}
+
+func TestCancelLookup(t *testing.T) {
+	for _, stage := range []string{"/", "/1.0/projects/lab", "queued"} {
+		t.Run(stage, func(t *testing.T) {
+			started := make(chan struct{}, 1)
+			unblock := make(chan struct{})
+			socket := unixServer(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == stage || stage == "queued" {
+					select {
+					case started <- struct{}{}:
+					default:
+					}
+					select {
+					case <-unblock:
+					case <-r.Context().Done():
+					}
+					return
+				}
+				var data any = []string{"/1.0"}
+				if r.URL.Path == "/1.0" {
+					data = map[string]any{"auth": "trusted", "api_extensions": []string{"projects"}}
+				}
+				_ = json.NewEncoder(w).Encode(api.ResponseRaw{Type: api.SyncResponse, Metadata: data})
+			})
+			f := setup(t, socket, time.Minute)
+			defer close(unblock)
+			waitForLookup := func() {
+				t.Helper()
+				select {
+				case <-started:
+				case <-time.After(3 * time.Second):
+					t.Fatal("lookup did not reach host")
+				}
+			}
+			if stage == "queued" {
+				// A pool-owned initialization already holds the host lock.
+				go func() { _, _, _ = f.service.pool.Get("a") }()
+				waitForLookup()
+			}
+			id, _ := f.service.reserve(ticket{actor: "alice", host: "a", project: "lab", kind: "exec", name: "app"})
+			c := f.dial(id, origin, 101)
+			if stage != "queued" {
+				waitForLookup()
+			}
+			if err := c.WriteJSON(control{Type: "close"}); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			if err := f.service.Drain(ctx); err != nil {
+				t.Fatal("slot held by canceled lookup")
+			}
+			log := f.log.String()
+			if !strings.Contains(log, `"action":"instance.exec.end"`) || !strings.Contains(log, `"result":"closed"`) {
+				t.Fatal("missing terminal end audit")
+			}
+		})
+	}
+}
+
+func TestHoldSlotAfterDispatch(t *testing.T) {
+	upstream := daemon(t, "exec", rand.Text(), "", make(chan struct{}))
+	dialing := make(chan struct{}, 2)
+	release := make(chan struct{})
+	socket := unixServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/1.0/operations/test-op/websocket" {
+			dialing <- struct{}{}
+			<-release
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		upstream(w, r)
+	})
+	f := setup(t, socket, time.Minute)
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	id, _ := f.service.reserve(ticket{actor: "alice", host: "a", project: "lab", kind: "exec", name: "app"})
+	f.dial(id, origin, 101)
+	select {
+	case <-dialing:
+	case <-time.After(3 * time.Second):
+		t.Fatal("exec not dispatched")
+	}
+	f.stop()
+	short, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if f.service.Drain(short) != context.DeadlineExceeded || strings.Contains(f.log.String(), "instance.exec.end") {
+		t.Fatal("released slot before SDK handshake returned")
+	}
+	close(release)
+	ctx, done := context.WithTimeout(t.Context(), time.Second)
+	defer done()
+	if f.service.Drain(ctx) != nil || !strings.Contains(f.log.String(), "instance.exec.end") {
+		t.Fatal("did not drain after handshake")
 	}
 }

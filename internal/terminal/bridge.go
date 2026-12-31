@@ -241,7 +241,7 @@ func (s *Service) bridge(r *http.Request, t ticket, conn *websocket.Conn) string
 }
 
 func (s *Service) connect(p *stream, r *http.Request, t ticket) {
-	hub, err := s.pool.ProjectHub(t.host, t.project)
+	hub, err := s.pool.ProjectHubContext(p.ctx, t.host, t.project)
 	if err != nil {
 		p.finish("host_unavailable")
 		return
