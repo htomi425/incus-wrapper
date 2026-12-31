@@ -226,3 +226,17 @@ Output is not persisted. The idle warning uses the server's configured
 timeout. The build embeds xterm.js, its fit addon and their licenses.
 The terminal page uses a per-response style nonce for xterm's generated
 styles. Review the nonce adaptation in `build-terminal.mjs` on upgrades.
+
+## Resource lists
+
+Open Resources from a host or its Instances or Operations page. Viewers can
+search images, profiles, networks, storage pools and visible projects. The
+project switcher scopes requests to Incus, including resources shared by
+the default project. The Projects tab links to each project's instances.
+
+For clusters with member discovery access, select a member for networks,
+storage pools or images (requires `image_locations` for images). Networks
+are queried on that member. Images and storage pools are filtered by their
+reported locations. Pool status remains cluster-wide. Profiles and projects
+are shared across members. If member discovery is denied, the unfiltered
+lists remain available subject to normal Incus permissions.

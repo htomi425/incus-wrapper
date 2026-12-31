@@ -1,0 +1,43 @@
+{{define "resources"}}
+{{$base:=printf "/hosts/%s" (segment .Host)}}
+<nav class="flex flex-wrap gap-2 mb-6" aria-label="Resources">
+{{range .Inventory.Tabs}}
+<a class="btn btn-sm {{if eq .Kind $.Screen}}primary{{else}}btn-outline{{end}}" {{if eq .Kind $.Screen}}aria-current="page"{{end}} href="{{$base}}/resources/{{.Kind}}?project={{$.Project}}">{{.Label}}</a>
+{{end}}
+</nav>
+<div class="bar"><h1>{{.Inventory.Label}}</h1>{{template "search" .Inventory.Label}}{{template "refresh"}}</div>
+{{if and .Cluster (eq .Screen "storage-pools")}}<p class="mb-4 text-sm">Member selection filters pool locations. Status is cluster-wide.</p>{{end}}
+<div class="panel overflow-x-auto">
+<table class="table" aria-label="{{.Inventory.Label}}">
+{{if eq .Screen "images"}}
+<thead><tr><th>Aliases</th><th>Fingerprint</th><th>Type</th><th>Architecture</th><th>Size (bytes)</th>{{if .Cluster}}<th>Locations</th>{{end}}</tr></thead>
+<tbody>{{range .Inventory.Images}}
+<tr data-search="{{.Fingerprint}} {{.Aliases}} {{.Type}} {{.Architecture}} {{.Locations}}">
+<td translate="no">{{template "names" .Aliases}}</td><td translate="no"><code class="max-w-xs break-all">{{.Fingerprint}}</code></td>
+<td>{{.Type}}</td><td translate="no">{{.Architecture}}</td><td>{{.Size}}</td>{{if $.Cluster}}<td translate="no">{{template "names" .Locations}}</td>{{end}}</tr>
+{{else}}{{template "none" 6}}{{end}}</tbody>
+{{else if eq .Screen "profiles"}}
+<thead><tr><th>Name</th><th>Description</th><th>Devices</th></tr></thead>
+<tbody>{{range .Inventory.Profiles}}
+<tr data-search="{{.Name}} {{.Description}}"><td translate="no"><b>{{.Name}}</b></td><td>{{or .Description "—"}}</td><td>{{.Devices}}</td></tr>
+{{else}}{{template "none" 3}}{{end}}</tbody>
+{{else if eq .Screen "networks"}}
+<thead><tr><th>Name</th><th>Type</th><th>Managed</th><th>Status</th>{{if .Cluster}}<th>Locations</th>{{end}}</tr></thead>
+<tbody>{{range .Inventory.Networks}}
+<tr data-search="{{.Name}} {{.Type}} {{.Status}} {{.Locations}}"><td translate="no"><b>{{.Name}}</b></td><td>{{.Type}}</td><td>{{if .Managed}}Yes{{else}}No{{end}}</td><td>{{or .Status "—"}}</td>{{if $.Cluster}}<td translate="no">{{template "names" .Locations}}</td>{{end}}</tr>
+{{else}}{{template "none" 5}}{{end}}</tbody>
+{{else if eq .Screen "storage-pools"}}
+<thead><tr><th>Name</th><th>Driver</th><th>Status</th>{{if .Cluster}}<th>Locations</th>{{end}}</tr></thead>
+<tbody>{{range .Inventory.Pools}}
+<tr data-search="{{.Name}} {{.Driver}} {{.Status}} {{.Locations}}"><td translate="no"><b>{{.Name}}</b></td><td translate="no">{{.Driver}}</td><td>{{.Status}}</td>{{if $.Cluster}}<td translate="no">{{template "names" .Locations}}</td>{{end}}</tr>
+{{else}}{{template "none" 4}}{{end}}</tbody>
+{{else}}
+<thead><tr><th>Name</th><th>Instances</th></tr></thead>
+<tbody>{{range .Projects}}
+<tr data-search="{{.}}"><td><b translate="no">{{.}}</b> {{if eq . $.Project}}<span class="badge">Current</span>{{end}}</td><td><a href="{{$base}}/instances?project={{.}}">View instances</a></td></tr>
+{{else}}{{template "none" 2}}{{end}}</tbody>
+{{end}}
+</table></div>
+{{end}}
+{{define "names"}}{{range $index, $name := .}}{{if $index}}, {{end}}{{$name}}{{else}}—{{end}}{{end}}
+{{define "none"}}<tr><td colspan="{{.}}">No resources in this selection.</td></tr>{{end}}

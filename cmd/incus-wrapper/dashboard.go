@@ -66,6 +66,7 @@ type operationRow struct {
 	Updated     time.Time      `json:"updated_at"`
 }
 type view struct {
+	Inventory                      inventory
 	User                           auth.User
 	Screen, Project, Host, Problem string
 	Projects                       []string
@@ -82,7 +83,7 @@ type view struct {
 }
 
 func registerDashboard(mux *http.ServeMux, a *auth.Service, p *incuspool.Pool, l *audit.Logger) {
-	page := template.Must(template.New("pages").Funcs(template.FuncMap{"segment": url.PathEscape, "sub": func(a, b int) int { return a - b }}).ParseFS(assets, "index.html", "dashboard.html", "workflows.html"))
+	page := template.Must(template.New("pages").Funcs(template.FuncMap{"segment": url.PathEscape, "sub": func(a, b int) int { return a - b }}).ParseFS(assets, "index.html", "dashboard.html", "workflows.html", "resources.html"))
 	d := &dashboard{a, p, l, page}
 	mux.HandleFunc("GET /assets/dashboard.js", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, assets, "dashboard.js") })
 	d.registerWorkflows(mux)
@@ -93,7 +94,10 @@ func registerDashboard(mux *http.ServeMux, a *auth.Service, p *incuspool.Pool, l
 			mux.HandleFunc(prefix+route, d.resource(route))
 		}
 	}
-	mux.HandleFunc("GET /api/v1/hosts/{host}/projects", d.resource("projects"))
+	for _, tab := range resourceTabs {
+		mux.HandleFunc("GET /hosts/{host}/resources/"+tab.Kind, d.resource(tab.Kind))
+		mux.HandleFunc("GET /api/v1/hosts/{host}/"+tab.Kind, d.resource(tab.Kind))
+	}
 	mux.HandleFunc("POST /api/v1/hosts/{host}/operations/{id}/cancel", d.cancel)
 	mux.HandleFunc("GET /ws/events", d.events)
 }
@@ -242,7 +246,7 @@ func (d *dashboard) scope(r *http.Request, v *view) (incus.InstanceServer, error
 	if err != nil {
 		return nil, err
 	}
-	if v.Screen == "projects" {
+	if v.Screen == "projects" && !q.Has("project") && strings.HasPrefix(r.URL.Path, "/api/") {
 		v.Project = ""
 	}
 	v.Projects, err = projects(client, v.Project)
@@ -258,7 +262,7 @@ func (d *dashboard) resource(route string) http.HandlerFunc {
 		client, err := d.scope(r, &v)
 		var data any
 		if err == nil {
-			data, err = v.load(client, r.PathValue("name"))
+			data, err = v.load(client, r)
 			if err == nil && route == "instances/{name}" && !strings.HasPrefix(r.URL.Path, "/api/") {
 				v.Snapshots, err = client.GetInstanceSnapshotNames(v.Instance.Name)
 				if err != nil {
@@ -287,10 +291,11 @@ func (d *dashboard) resource(route string) http.HandlerFunc {
 	}
 }
 
-func (v *view) load(client incus.InstanceServer, name string) (any, error) {
+func (v *view) load(client incus.InstanceServer, r *http.Request) (any, error) {
+	name := r.PathValue("name")
 	switch v.Screen {
-	case "projects":
-		return v.Projects, nil
+	case "images", "profiles", "networks", "storage-pools", "projects":
+		return v.listResources(client, r.URL.Query())
 	case "instances":
 		instances, err := client.GetInstances(api.InstanceTypeAny)
 		if err != nil {

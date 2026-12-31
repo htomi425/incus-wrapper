@@ -46,7 +46,7 @@
 <div class="metric"><svg><use href="#pulse"/></svg><div><strong>{{.Active}}</strong>Active operations</div></div>
 </section>
 <div class="bar"><h2>Host inventory</h2>{{template "search" "hosts"}}</div>
-<div class="panel overflow-x-auto"><table class="table"><thead><tr><th>Host</th><th>Mode</th><th>Status</th><th>Version</th><th>Operations</th><th>Instances</th></tr></thead>
+<div class="panel overflow-x-auto"><table class="table"><thead><tr><th>Host</th><th>Mode</th><th>Status</th><th>Version</th><th>Operations</th><th>Instances</th><th>Resources</th></tr></thead>
 <tbody>{{range .Hosts}}
 <tr data-search="{{.Name}} {{.ID}} {{.Mode}} {{.Health}}">
 <td><div class="flex items-center gap-4"><svg class="text-violet-600"><use href="#server"/></svg><div translate="no"><b>{{.Name}}</b><code>{{.ID}}</code></div></div></td>
@@ -56,19 +56,24 @@
 <td translate="no">{{or .Version "—"}}</td>
 <td><a href="/hosts/{{segment .ID}}/operations">{{.Active}} active</a></td>
 <td><a href="/hosts/{{segment .ID}}/instances">View instances <span aria-hidden="true">›</span></a></td>
-{{else}}<td>—</td><td>—</td><td>—</td>{{end}}</tr>
-{{else}}<tr><td colspan="6">No hosts available for this account.</td></tr>{{end}}</tbody></table></div>
+<td><a href="/hosts/{{segment .ID}}/resources/images">Resources</a></td>
+{{else}}<td>—</td><td>—</td><td>—</td><td>—</td>{{end}}</tr>
+{{else}}<tr><td colspan="7">No hosts available for this account.</td></tr>{{end}}</tbody></table></div>
 {{else}}
 {{$base:=printf "/hosts/%s" (segment .Host)}}
 <div class="bar">
 <div class="flex gap-3 items-center"><a href="/">Hosts</a> / <b translate="no">{{.Host}}</b></div>
-<form method="get"><label>Project <select name="project" class="select w-auto" translate="no">{{range .Projects}}<option {{if eq . $.Project}}selected{{end}}>{{.}}</option>{{end}}</select></label> <button class="btn btn-outline">Switch</button></form>
+<form method="get" class="flex flex-wrap gap-2 items-center">
+{{if .Inventory.Members}}<label>Member <select class="select w-auto" name="target"><option value="">All members</option>{{range .Inventory.Members}}<option translate="no" value="{{.}}" {{if eq . $.Inventory.Target}}selected{{end}}>{{.}}</option>{{end}}</select></label>{{end}}
+<label>Project <select name="project" class="select w-auto" translate="no">{{range .Projects}}<option {{if eq . $.Project}}selected{{end}}>{{.}}</option>{{end}}</select></label> <button class="btn btn-outline">Switch</button></form>
 </div>
 <nav class="flex gap-6 mb-7 border-b border-slate-200">
-<a class="section" {{if ne .Screen "operations"}}aria-current="page"{{end}} href="{{$base}}/instances?project={{.Project}}">Instances</a>
+<a class="section" {{if and (not .Inventory.Label) (ne .Screen "operations")}}aria-current="page"{{end}} href="{{$base}}/instances?project={{.Project}}">Instances</a>
 <a class="section" {{if eq .Screen "operations"}}aria-current="page"{{end}} href="{{$base}}/operations?project={{.Project}}">Operations</a>
+<a class="section" {{if .Inventory.Label}}aria-current="page"{{end}} href="{{$base}}/resources/images?project={{.Project}}">Resources</a>
 </nav>
-{{if eq .Screen "instances"}}
+{{if .Inventory.Label}}{{template "resources" .}}
+{{else if eq .Screen "instances"}}
 <div class="bar"><h1>Instances</h1>{{template "refresh"}}{{if .Writable}}<a class="btn primary" href="{{$base}}/instances/new?project={{.Project}}">+ Create instance</a>{{end}}</div>
 <div class="bar">{{template "search" "instances"}}
 <select class="select w-auto" aria-label="Status" id="status"><option value="">All statuses</option><option>Running</option><option>Ready</option><option>Stopped</option><option>Frozen</option><option>Error</option></select>
