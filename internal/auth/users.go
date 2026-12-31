@@ -140,7 +140,7 @@ func canonicalOrigin(raw string) (string, error) {
 			host = "[" + host + "]"
 		}
 	} else {
-		for _, label := range strings.Split(host, ".") {
+		for _, label := range strings.Split(strings.TrimSuffix(host, "."), ".") {
 			if !dnsLabel.MatchString(label) {
 				return "", invalid
 			}
