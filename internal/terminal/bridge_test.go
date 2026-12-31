@@ -1,0 +1,174 @@
+package terminal
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/lxc/incus/v7/shared/api"
+)
+
+// Exercise the real v7 client, including its data and control callbacks.
+func daemon(t *testing.T, kind, secret string, resized chan struct{}) string {
+	var subscribed atomic.Bool
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		response := api.ResponseRaw{Type: api.SyncResponse, Metadata: []string{}}
+		switch r.URL.Path {
+		case "/":
+			response.Metadata = []string{"/1.0"}
+		case "/1.0":
+			response.Metadata = map[string]any{"auth": "trusted", "api_extensions": []string{"instances", "projects", "console"}}
+		case "/1.0/projects/lab":
+			response.Metadata = map[string]string{"name": "lab"}
+		case "/1.0/operations":
+			response.Metadata = map[string]any{}
+		case "/1.0/events", "/1.0/operations/test-op/websocket":
+			events := r.URL.Path == "/1.0/events"
+			if events {
+				if r.URL.Query().Get("project") != "lab" {
+					t.Error("wrong event project")
+				}
+				subscribed.Store(true)
+			}
+			up := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return len(r.Header.Values("Origin")) == 0 }}
+			c, err := up.Upgrade(w, r, nil)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer func() { _ = c.Close() }()
+			if events {
+				_, _, _ = c.ReadMessage()
+				return
+			}
+			switch r.URL.Query().Get("secret") {
+			case secret + "-control":
+				var msg api.InstanceExecControl
+				if c.ReadJSON(&msg) != nil || msg.Command != "window-resize" || msg.Args["width"] != "120" || msg.Args["height"] != "32" {
+					t.Error("unexpected resize")
+					return
+				}
+				close(resized)
+			case secret + "-data":
+				mt, b, err := c.ReadMessage()
+				if err != nil || mt != websocket.BinaryMessage || string(b) != "input" {
+					t.Error("unexpected stdin")
+					return
+				}
+				if err := c.WriteMessage(websocket.BinaryMessage, []byte("output")); err != nil {
+					t.Error(err)
+				}
+			default:
+				t.Error("missing channel secret")
+			}
+			_, _, _ = c.ReadMessage()
+			return
+		case "/1.0/instances/app/" + kind:
+			if !subscribed.Load() || r.Method != "POST" || r.URL.Query().Get("project") != "lab" {
+				t.Error("wrong operation scope")
+			}
+			var post struct {
+				Type        string
+				Interactive bool
+				Wait        bool `json:"wait-for-websocket"`
+			}
+			if json.NewDecoder(r.Body).Decode(&post) != nil || (kind == "exec" && (!post.Interactive || !post.Wait)) || (kind == "console" && post.Type != "console") {
+				t.Error("unexpected request")
+			}
+			response.Type = api.AsyncResponse
+			response.Metadata = api.Operation{ID: "test-op", StatusCode: api.Running, Metadata: map[string]any{"fds": map[string]string{"0": secret + "-data", "control": secret + "-control"}}}
+			w.WriteHeader(202)
+		}
+		if err := json.NewEncoder(w).Encode(response); err != nil {
+			t.Error(err)
+		}
+	}))
+	if err := srv.Listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(t.TempDir(), "mock.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Listener = listener
+	srv.Start()
+	t.Cleanup(srv.Close)
+	return socket
+}
+
+func TestProxy(t *testing.T) {
+	for _, tc := range []struct{ kind, end string }{{"exec", "closed"}, {"console", "idle_timeout"}, {"exec", "access_revoked"}} {
+		t.Run(tc.end, func(t *testing.T) {
+			secret := rand.Text()
+			resized := make(chan struct{})
+			idle := time.Minute
+			if tc.end == "idle_timeout" {
+				idle = time.Second
+			}
+			f := setup(t, daemon(t, tc.kind, secret, resized), idle)
+			body := `{"type":"` + tc.kind + `"}`
+			w := f.request("POST", endpoint, body, 200)
+			var response struct {
+				Data struct {
+					ID      string    `json:"session_id"`
+					Expires time.Time `json:"expires_at"`
+				}
+			}
+			if json.Unmarshal(w.Body.Bytes(), &response) != nil || response.Data.ID == "" || response.Data.Expires.IsZero() || strings.Contains(w.Body.String(), secret) {
+				t.Fatal("bad ticket response")
+			}
+			id := response.Data.ID
+			f.dial(id, "https://other.example.org", 403)
+			f.dial(id+"?project=other", origin, 400)
+			c := f.dial(id, origin, 101)
+			f.dial(id, origin, 403)
+			f.request("POST", endpoint, body, 429)
+			if err := c.WriteMessage(websocket.BinaryMessage, []byte("input")); err != nil {
+				t.Fatal(err)
+			}
+			mt, b, err := c.ReadMessage()
+			if err != nil || mt != websocket.BinaryMessage || string(b) != "output" {
+				t.Fatalf("unexpected PTY output: %v", err)
+			}
+			if err := c.WriteJSON(control{Type: "resize", Cols: 120, Rows: 32}); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-resized:
+			case <-time.After(3 * time.Second):
+				t.Fatal("no resize")
+			}
+			switch tc.end {
+			case "closed":
+				if err := c.WriteJSON(control{Type: "close"}); err != nil {
+					t.Fatal(err)
+				}
+			case "access_revoked":
+				f.request("POST", "/api/v1/auth/logout", "", 204)
+			}
+			if _, _, err := c.ReadMessage(); err == nil {
+				t.Fatal("unexpected frame")
+			}
+			log := f.log.String()
+			for _, want := range []string{"instance." + tc.kind + ".start", "instance." + tc.kind + ".end", tc.end, `"project":"lab"`, `"target":"a/app"`} {
+				if !strings.Contains(log, want) {
+					t.Fatalf("missing audit %s", want)
+				}
+			}
+			for _, deny := range []string{secret, id, "fds", "input", "output"} {
+				if strings.Contains(log, deny) {
+					t.Fatal("sensitive audit content")
+				}
+			}
+		})
+	}
+}

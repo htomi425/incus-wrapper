@@ -7,6 +7,7 @@ import (
 	"flag"
 	"github.com/htomi425/incus-wrapper/internal/audit"
 	"github.com/htomi425/incus-wrapper/internal/guard"
+	"github.com/htomi425/incus-wrapper/internal/terminal"
 	"html/template"
 	"log"
 	"net/http"
@@ -25,7 +26,7 @@ var assets embed.FS
 
 var version = "dev"
 
-func handler(access *auth.Service, pool *incuspool.Pool, logger *audit.Logger, ttl time.Duration) http.Handler {
+func handler(access *auth.Service, pool *incuspool.Pool, logger *audit.Logger, ttl time.Duration, limits terminal.Limits) http.Handler {
 	page := template.Must(template.ParseFS(assets, "index.html"))
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
@@ -46,6 +47,7 @@ func handler(access *auth.Service, pool *incuspool.Pool, logger *audit.Logger, t
 		http.ServeFileFS(w, r, assets, "auth.js")
 	})
 	guard.New(pool, access, logger, ttl).Register(mux)
+	terminal.New(pool, access, logger, limits).Register(mux)
 	return logger.Wrap(access.Handler(mux, template.Must(template.ParseFS(assets, "login.html"))))
 }
 
@@ -67,7 +69,13 @@ func run() error {
 	proxy := flag.String("trusted-proxy", "", "exclusive login proxy IP that overwrites X-Real-IP")
 	auditPath := flag.String("audit-log", "", "append-only JSONL file (default stdout)")
 	ttl := flag.Duration("confirm-token-ttl", time.Minute, "confirmation lifetime")
+	var limits terminal.Limits
+	flag.DurationVar(&limits.Idle, "ws-idle-timeout", 30*time.Minute, "terminal input idle timeout")
+	flag.IntVar(&limits.PerUser, "max-ws-sessions-per-user", 4, "pending and active terminals per user")
 	flag.Parse()
+	if limits.Idle <= 0 || limits.PerUser <= 0 {
+		return errors.New("terminal limits must be positive")
+	}
 	if *ttl <= 0 {
 		return errors.New("confirmation lifetime must be positive")
 	}
@@ -116,7 +124,7 @@ func run() error {
 		}()
 	}
 	server := &http.Server{
-		Addr: ":8080", Handler: handler(access, pool, logger, *ttl),
+		Addr: ":8080", Handler: handler(access, pool, logger, *ttl, limits),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		IdleTimeout:       90 * time.Second,

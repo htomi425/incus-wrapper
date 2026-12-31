@@ -13,3 +13,4 @@
 !internal/httpapi/*.go
 !internal/audit/*.go
 !internal/guard/*.go
+!internal/terminal/*.go
