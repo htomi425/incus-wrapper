@@ -1,6 +1,9 @@
 package auth
 
-import "net/http"
+import (
+	"github.com/htomi425/incus-wrapper/internal/audit"
+	"net/http"
+)
 
 // Bind policy to the same route patterns that extract host IDs. Every new
 // protected route needs an explicit grant. Host lists must filter by AllowsHost.
@@ -17,21 +20,45 @@ func (s *Service) routes(next http.Handler) http.Handler {
 	grant := func(pattern string, minRole Role) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			u := Current(r)
+			if rec := audit.From(r); rec != nil {
+				rec.HostID = r.PathValue("host")
+				rec.Action = pattern
+				rec.Project = r.URL.Query().Get("project")
+				name := r.PathValue("name")
+				if name != "" {
+					rec.Target = rec.HostID + "/" + name
+				}
+				if snap := r.PathValue("snapshot"); snap != "" {
+					rec.Target += "/" + snap
+				}
+				switch pattern {
+				case "DELETE /api/v1/hosts/{host}/instances/{name}":
+					rec.Action, rec.Risk = "instance.delete", "critical"
+				case "DELETE /api/v1/hosts/{host}/instances/{name}/snapshots/{snapshot}":
+					rec.Action, rec.Risk = "snapshot.delete", "critical"
+				case "POST /api/v1/hosts/{host}/instances/{name}/snapshots/{snapshot}/restore":
+					rec.Action, rec.Risk = "snapshot.restore", "high"
+				}
+			}
+			if pattern == "DELETE /api/v1/hosts/{host}/instances/{name}" && !s.CanDeleteInstance(u) {
+				reject(w, r, 403, "role_denied")
+				return
+			}
 			if u.Role != Admin && u.Role != minRole && minRole != Viewer {
-				reject(w, 403, "role_denied")
+				reject(w, r, 403, "role_denied")
 				return
 			}
 			host := r.PathValue("host")
 			if pattern == "GET /ws/events" {
 				ids := r.URL.Query()["host_id"]
 				if len(ids) != 1 || ids[0] == "" {
-					reject(w, 400, "host_required")
+					reject(w, r, 400, "host_required")
 					return
 				}
 				host = ids[0]
 			}
 			if host != "" && !u.AllowsHost(host) {
-				reject(w, 403, "host_denied")
+				reject(w, r, 403, "host_denied")
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -61,10 +88,11 @@ func (s *Service) routes(next http.Handler) http.Handler {
 	} {
 		grant(pattern, Operator)
 	}
-	deletion := Admin
-	if s.opts.OperatorCanDelete {
-		deletion = Operator
-	}
-	grant("DELETE /api/v1/hosts/{host}/instances/{name}", deletion)
+	grant("DELETE /api/v1/hosts/{host}/instances/{name}", Operator)
 	return mux
+}
+
+// CanDeleteInstance is shared by confirmation issuance and deletion.
+func (s *Service) CanDeleteInstance(u User) bool {
+	return u.Role == Admin || (u.Role == Operator && s.opts.OperatorCanDelete)
 }

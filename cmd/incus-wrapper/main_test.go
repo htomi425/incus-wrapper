@@ -1,6 +1,8 @@
 package main
 
 import (
+	"github.com/htomi425/incus-wrapper/internal/audit"
+	"io"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -14,7 +16,7 @@ func TestEmbeddedUI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := handler(a)
+	h := handler(a, nil, audit.New(io.Discard), time.Minute)
 	for _, test := range []struct {
 		path     string
 		status   int

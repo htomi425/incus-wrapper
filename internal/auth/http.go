@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/htomi425/incus-wrapper/internal/audit"
 	"github.com/htomi425/incus-wrapper/internal/httpapi"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -44,7 +45,10 @@ func send(w http.ResponseWriter, status int, v any) {
 		log.Print("cannot write JSON response")
 	}
 }
-func reject(w http.ResponseWriter, status int, code string) {
+func reject(w http.ResponseWriter, r *http.Request, status int, code string) {
+	if rec := audit.From(r); rec != nil {
+		rec.Error = code
+	}
 	httpapi.Reject(w, status, code)
 }
 
@@ -78,7 +82,7 @@ func (s *Service) Handler(next http.Handler, page *template.Template) http.Handl
 	}
 	public.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
 		if len(s.users) == 0 {
-			reject(w, 503, "login_unavailable")
+			reject(w, r, 503, "login_unavailable")
 			return
 		}
 		challenge := readCookie(r, loginCookie)
@@ -99,16 +103,17 @@ func (s *Service) Handler(next http.Handler, page *template.Template) http.Handl
 				http.Redirect(w, r, "/login", http.StatusSeeOther)
 				return
 			}
-			reject(w, 401, "unauthenticated")
+			reject(w, r, 401, "unauthenticated")
 			return
 		}
+		identify(r, sess.User)
 		if strings.HasPrefix(r.URL.Path, "/ws/") && !s.originOK(r) {
-			reject(w, 403, "origin_denied")
+			reject(w, r, 403, "origin_denied")
 			return
 		}
 		if r.Method != "GET" && r.Method != "HEAD" && r.Method != "OPTIONS" {
 			if !csrf(r, sess.CSRF) || (len(r.Header.Values("Origin")) > 0 && !s.originOK(r)) {
-				reject(w, 403, "csrf_denied")
+				reject(w, r, 403, "csrf_denied")
 				return
 			}
 		}
@@ -116,6 +121,11 @@ func (s *Service) Handler(next http.Handler, page *template.Template) http.Handl
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		httpapi.RequestID(w)
+		if rec := audit.From(r); rec != nil {
+			if ip, ok := s.clientIP(r); ok {
+				rec.ClientIP = ip.String()
+			}
+		}
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
@@ -127,21 +137,21 @@ func (s *Service) Handler(next http.Handler, page *template.Template) http.Handl
 
 func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 	if len(s.users) == 0 {
-		reject(w, 503, "login_unavailable")
+		reject(w, r, 503, "login_unavailable")
 		return
 	}
 	if !s.originOK(r) || !csrf(r, readCookie(r, loginCookie)) {
-		reject(w, 403, "csrf_denied")
+		reject(w, r, 403, "csrf_denied")
 		return
 	}
 	ip, ok := s.clientIP(r)
 	if !ok {
-		reject(w, 403, "invalid_peer")
+		reject(w, r, 403, "invalid_peer")
 		return
 	}
 	media, _, parseErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if parseErr != nil || media != "application/json" {
-		reject(w, 415, "json_required")
+		reject(w, r, 415, "json_required")
 		return
 	}
 	var body struct {
@@ -151,19 +161,19 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&body) != nil || decoder.Decode(new(any)) != io.EOF || body.Password == "" || len(body.Password) > 72 {
-		reject(w, 400, "invalid_login")
+		reject(w, r, 400, "invalid_login")
 		return
 	}
 	if !s.allowAttempt(ip) {
 		w.Header().Set("Retry-After", "60")
-		reject(w, 429, "rate_limited")
+		reject(w, r, 429, "rate_limited")
 		return
 	}
 	select {
 	case s.checks <- struct{}{}:
 		defer func() { <-s.checks }()
 	default:
-		reject(w, 429, "rate_limited")
+		reject(w, r, 429, "rate_limited")
 		return
 	}
 	a, ok := s.users[body.Username]
@@ -172,17 +182,25 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		hash = a.Hash
 	}
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(body.Password)) != nil || !ok || !a.Enabled {
-		reject(w, 401, "invalid_credentials")
+		reject(w, r, 401, "invalid_credentials")
 		return
 	}
 	now := s.now()
 	id := token()
 	sess := session{User: a.User, Created: now, Expires: now.Add(s.opts.TTL), CSRF: token()}
 	if !s.store.replace(readCookie(r, sessionCookie), id, sess) {
-		reject(w, 503, "session_limit")
+		reject(w, r, 503, "session_limit")
 		return
 	}
+	identify(r, a.User)
 	cookie(w, loginCookie, "", -1)
 	cookie(w, sessionCookie, id, int(s.opts.TTL/time.Second))
 	send(w, 200, map[string]any{"data": sess})
+}
+
+func identify(r *http.Request, u User) {
+	if rec := audit.From(r); rec != nil {
+		rec.Actor = u.ID
+		rec.Role = string(u.Role)
+	}
 }
