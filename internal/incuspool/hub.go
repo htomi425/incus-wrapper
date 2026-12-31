@@ -45,6 +45,7 @@ type Hub struct {
 	listeners  map[chan Event]struct{}
 	ops        map[string]Operation
 	recent     []string
+	pending    map[*mutation]struct{}
 	waiting    map[string]bool
 	slots      chan struct{}
 }
@@ -111,9 +112,13 @@ func (h *Hub) run() {
 	if err != nil {
 		return
 	}
-	path := "/events?type=operation,logging,lifecycle&project=" + url.QueryEscape(info.Project)
+	project := "&project=" + url.QueryEscape(info.Project)
 	for h.ctx.Err() == nil {
-		conn, err := h.server.RawWebsocket(path)
+		conn, err := h.server.RawWebsocket("/events?type=operation,logging,lifecycle" + project)
+		// Incus rejects the entire subscription if logging is privileged.
+		if api.StatusErrorCheck(err, 403) && h.ctx.Err() == nil {
+			conn, err = h.server.RawWebsocket("/events?type=operation,lifecycle" + project)
+		}
 		if err == nil {
 			h.session(conn)
 		}
@@ -261,22 +266,35 @@ func (h *Hub) resync(ctx context.Context) {
 
 var errOffline = errors.New("event subscription unavailable")
 
-func (h *Hub) ready() (uint64, error) {
+func (h *Hub) ready() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if !h.online || h.ctx.Err() != nil {
-		return 0, errOffline
+		return errOffline
 	}
-	return h.generation, nil
+	return nil
 }
+
+// The ID is unknown until the action returns. Retain evicted completions only
+// for the lifetime of each outstanding HTTP request.
+type mutation struct{ evicted map[string]Operation }
 
 // Mutate runs an authorized async action only on an established subscription.
 // Never repeat the action if its response races a disconnect.
 func (h *Hub) Mutate(action func(incus.InstanceServer) (incus.Operation, error)) (Operation, error) {
-	generation, err := h.ready()
-	if err != nil {
-		return Operation{}, err
+	h.mu.Lock()
+	if !h.online || h.ctx.Err() != nil {
+		h.mu.Unlock()
+		return Operation{}, errOffline
 	}
+	generation := h.generation
+	m := &mutation{}
+	if h.pending == nil {
+		h.pending = make(map[*mutation]struct{})
+	}
+	h.pending[m] = struct{}{}
+	h.mu.Unlock()
+	defer func() { h.mu.Lock(); delete(h.pending, m); h.mu.Unlock() }()
 	pending, err := action(h.server)
 	if err != nil {
 		return Operation{}, Normalize(err)
@@ -291,6 +309,9 @@ func (h *Hub) Mutate(action func(incus.InstanceServer) (incus.Operation, error))
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	// An event can arrive before the HTTP response.
+	if complete, ok := m.evicted[op.ID]; ok {
+		return complete, nil
+	}
 	if _, ok := h.ops[op.ID]; !ok {
 		h.recordLocked(op)
 	}
@@ -302,7 +323,7 @@ func (h *Hub) Mutate(action func(incus.InstanceServer) (incus.Operation, error))
 
 // Cancel checks current server state, including operations created elsewhere.
 func (h *Hub) Cancel(id string) error {
-	if _, err := h.ready(); err != nil {
+	if err := h.ready(); err != nil {
 		return err
 	}
 	op, _, err := h.server.GetOperation(id)
@@ -312,7 +333,7 @@ func (h *Hub) Cancel(id string) error {
 	if op.ID != id || !op.MayCancel || op.StatusCode.IsFinal() {
 		return &Error{409, "not_cancelable", "Operation cannot be cancelled", 0}
 	}
-	if _, err = h.ready(); err != nil {
+	if err = h.ready(); err != nil {
 		return err
 	}
 	return Normalize(h.server.DeleteOperation(id))

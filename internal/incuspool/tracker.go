@@ -33,7 +33,14 @@ func (h *Hub) recordLocked(op api.Operation) {
 	if state.StatusCode.IsFinal() {
 		h.recent = append(h.recent, op.ID)
 		if len(h.recent) > 100 {
-			delete(h.ops, h.recent[0])
+			oldest := h.recent[0]
+			for m := range h.pending {
+				if m.evicted == nil {
+					m.evicted = make(map[string]Operation)
+				}
+				m.evicted[oldest] = h.ops[oldest]
+			}
+			delete(h.ops, oldest)
 			h.recent = h.recent[1:]
 		}
 	}
@@ -43,8 +50,8 @@ func (h *Hub) recordLocked(op api.Operation) {
 	}
 }
 
-// One bounded long poll per unfinished operation. Stop once the socket has
-// recovered or a terminal result arrives. The timeout fits the pool HTTP limit.
+// One bounded long poll per unfinished operation. After reconnect, require a successful
+// poll or a terminal result before retiring the worker. The timeout fits the pool HTTP limit.
 func (h *Hub) fallbackLocked(id string) {
 	if h.ctx.Err() != nil || h.waiting[id] || h.ops[id].StatusCode.IsFinal() {
 		return
@@ -54,7 +61,6 @@ func (h *Hub) fallbackLocked(id string) {
 }
 
 func (h *Hub) wait(id string) {
-
 	for h.ctx.Err() == nil {
 		select {
 		case <-h.ctx.Done():
@@ -71,7 +77,7 @@ func (h *Hub) wait(id string) {
 			delete(h.ops, id)
 		}
 		current, ok := h.ops[id]
-		done := !ok || current.StatusCode.IsFinal() || h.online
+		done := !ok || current.StatusCode.IsFinal() || (h.online && err == nil)
 		if done {
 			delete(h.waiting, id)
 		}

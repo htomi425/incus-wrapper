@@ -67,3 +67,8 @@ bounded Incus wait requests during outages. Reconnection refreshes
 operations and accessible resource lists. Slow subscribers must subscribe
 again and refresh state. Event payloads omit raw logs, operation metadata
 and credentials. Browser access will require session and origin checks.
+
+The hub first requests operation, logging and lifecycle events. Incus
+requires privileged access for logging. Only on HTTP 403 does the hub
+retry with operation and lifecycle events alone. If that fails, new
+mutations stay blocked until a subscription succeeds.

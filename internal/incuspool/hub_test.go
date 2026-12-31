@@ -40,16 +40,32 @@ func nextEvent(t *testing.T, feed <-chan Event, kind string) Event {
 
 // Exercise the real SDK over a Unix socket, including the WebSocket upgrade.
 func TestHub(t *testing.T) {
-	var streams, lists, deletes, waits atomic.Int32
+	var streams, lists, deletes, waits, refusals atomic.Int32
 	var allowed atomic.Bool
 	sockets := make(chan *websocket.Conn, 4)
 	start := make(chan struct{})
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		respond := func(metadata any) {
+			w.Header().Set("Content-Type", "application/json")
+			if err := json.NewEncoder(w).Encode(api.ResponseRaw{Type: api.SyncResponse, Metadata: metadata}); err != nil {
+				t.Error(err)
+			}
+		}
 		switch r.URL.Path {
 		case "/", "/1.0":
 			fixture(w, r)
 		case "/1.0/events":
-			if r.URL.Query().Get("type") != "operation,logging,lifecycle" || r.URL.Query().Get("project") != "lab" {
+			want := "operation,logging,lifecycle"
+			if streams.Load() > 0 {
+				if r.URL.Query().Get("type") == want {
+					refusals.Add(1)
+					w.WriteHeader(http.StatusForbidden)
+					_, _ = fmt.Fprint(w, `{"type":"error","error_code":403,"error":"Forbidden"}`)
+					return
+				}
+				want = "operation,lifecycle"
+			}
+			if r.URL.Query().Get("type") != want || r.URL.Query().Get("project") != "lab" {
 				t.Errorf("wrong subscription %s", r.URL)
 			}
 			select {
@@ -57,7 +73,8 @@ func TestHub(t *testing.T) {
 			case <-r.Context().Done():
 				return
 			}
-			up := websocket.Upgrader{}
+			// Only the local SDK (no browser Origin) should connect to this fixture.
+			up := websocket.Upgrader{CheckOrigin: func(req *http.Request) bool { return len(req.Header.Values("Origin")) == 0 }}
 			conn, err := up.Upgrade(w, r, nil)
 			if err != nil {
 				t.Error(err)
@@ -81,7 +98,7 @@ func TestHub(t *testing.T) {
 				_, _ = fmt.Fprint(w, `{"type":"async","metadata":{"id":"job","status_code":103,"metadata":{"fds":"sentinel"}}}`)
 				return
 			}
-			_, _ = fmt.Fprintf(w, `{"type":"sync","metadata":["/1.0/instances/i%d"]}`, streams.Load())
+			respond([]string{fmt.Sprintf("/1.0/instances/i%d", streams.Load())})
 		case "/1.0/operations/job/wait":
 			waits.Add(1)
 			if r.URL.Query().Get("timeout") != "5" {
@@ -92,7 +109,7 @@ func TestHub(t *testing.T) {
 			if r.Method == "DELETE" {
 				deletes.Add(1)
 			}
-			_, _ = fmt.Fprintf(w, `{"type":"sync","metadata":{"id":"job","status_code":103,"may_cancel":%t}}`, allowed.Load())
+			respond(api.Operation{ID: "job", StatusCode: api.Running, MayCancel: allowed.Load()})
 		default:
 			_, _ = fmt.Fprint(w, `{"type":"sync","metadata":[]}`)
 		}
@@ -164,7 +181,7 @@ func TestHub(t *testing.T) {
 	second := <-sockets
 	defer func() { _ = second.Close() }()
 	names := refreshed.Payload.(map[string][]string)["instances"]
-	if len(names) != 1 || names[0] != "i2" || lists.Load() != 2 || len(hub.Operations()) != 2 {
+	if refusals.Load() != 1 || len(names) != 1 || names[0] != "i2" || lists.Load() != 2 || len(hub.Operations()) != 2 {
 		t.Fatalf("incomplete resync: %v %v", names, hub.Operations())
 	}
 }
@@ -196,6 +213,9 @@ func TestEventBeforeResponse(t *testing.T) {
 	defer release()
 	result, err := h.Mutate(func(incus.InstanceServer) (incus.Operation, error) {
 		h.record(api.Operation{ID: "fast", StatusCode: api.Success})
+		for i := range 105 {
+			h.record(api.Operation{ID: fmt.Sprint(i), StatusCode: api.Success})
+		}
 		return earlyResult{}, nil
 	})
 	if err != nil || result.StatusCode != api.Success {
@@ -214,5 +234,27 @@ func TestEventBeforeResponse(t *testing.T) {
 	}
 	if len(h.listeners) != 0 {
 		t.Fatal("lagging subscriber still registered")
+	}
+}
+
+type flakyWait struct {
+	incus.InstanceServer
+	calls int
+}
+
+func (s *flakyWait) GetOperationWait(id string, timeout int) (*api.Operation, string, error) {
+	s.calls++
+	if s.calls == 1 {
+		return nil, "", errors.New("temporary outage")
+	}
+	return &api.Operation{ID: id, StatusCode: api.Success}, "", nil
+}
+
+func TestWaitRetriesAfterReconnect(t *testing.T) {
+	srv := &flakyWait{}
+	h := &Hub{server: srv, ctx: t.Context(), online: true, ops: map[string]Operation{"a": {ID: "a", StatusCode: api.Running}}, slots: make(chan struct{}, 1), waiting: map[string]bool{"a": true}}
+	h.wait("a")
+	if srv.calls != 2 || h.ops["a"].StatusCode != api.Success || h.waiting["a"] {
+		t.Fatal("recovery stopped without confirmation")
 	}
 }
