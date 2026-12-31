@@ -1,0 +1,124 @@
+{{define "progress"}}
+<section class="panel p-5 mt-6" id="tracking" hidden aria-live="polite">
+  <div class="bar"><h2 id="outcome">Submitting…</h2><a id="operations">View operations</a></div>
+  <code translate="no" id="operation-id"></code>
+  <progress class="progress progress-primary mt-4" max="100" aria-label="Operation progress"></progress>
+  <a id="result-link" class="mt-4 block" hidden>View result →</a>
+</section>
+{{end}}
+
+{{define "wizard"}}
+<div class="mx-auto max-w-4xl">
+<a href="/hosts/{{segment .Host}}/instances?project={{.Project}}">‹ Back to instances</a>
+<h1 class="mt-5">Create instance</h1>
+<ol class="steps w-full my-6 text-sm" aria-label="Creation steps">
+<li class="step step-primary">Instance</li><li class="step">Image</li><li class="step">Limits</li><li class="step">Network</li><li class="step">Review</li>
+</ol>
+<form id="wizard" class="panel p-5 sm:p-8" autocomplete="off" novalidate>
+<fieldset>
+<legend>Instance details</legend>
+<label>Host<select name="host" class="select" translate="no">{{range .Hosts}}<option {{if eq .ID $.Host}}selected{{end}}>{{.ID}}</option>{{end}}</select></label>
+<label>Project<select name="project" class="select" translate="no">{{range .Projects}}<option {{if eq . $.Project}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+<label>Name<input name="instance" class="input" required maxlength="63" pattern="[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?" placeholder="web-01" translate="no"></label>
+<label>Type<select name="kind" class="select"><option value="container">Container</option><option value="virtual-machine">Virtual machine</option></select></label>
+</fieldset>
+<fieldset hidden>
+<legend>Image and profiles</legend>
+<label>Image source<select class="select" name="source">
+<option value="local">Local image</option><option value="https://images.linuxcontainers.org">Linux Containers</option>
+<option value="https://cloud-images.ubuntu.com/releases">Ubuntu releases</option><option value="custom">Custom HTTPS server</option></select></label>
+<label data-image="local">Fingerprint<input required class="input" name="fingerprint" pattern="[0-9a-fA-F]{64}" placeholder="64 hexadecimal characters" translate="no"></label>
+<label data-image="custom" hidden>Server URL<input type="url" name="server" class="input" required pattern="https://.+" placeholder="https://images.example.org"></label>
+<label data-image="custom" hidden>Protocol<select name="protocol" class="select"><option>simplestreams</option><option>incus</option></select></label>
+<label data-image="remote" hidden>Image alias<input name="alias" class="input" required placeholder="debian/13" translate="no"></label>
+<label>Profiles, comma separated<input class="input" name="profiles" value="default" translate="no"></label>
+</fieldset>
+<fieldset hidden>
+<legend>Resource limits</legend>
+<p>Leave limits blank to use profile settings. A custom disk size requires a storage pool.</p>
+<label>CPU cores<input class="input" type="number" min="1" name="cpu"></label>
+<label>Memory (MiB)<input class="input" type="number" min="1" name="memory"></label>
+<label>Root disk (GiB)<input class="input" type="number" min="1" name="disk"></label>
+<label>Storage pool<input class="input" name="pool" translate="no"></label>
+</fieldset>
+<fieldset hidden>
+<legend>Network</legend>
+<label>Managed network<input class="input" name="network" placeholder="Use profile settings" translate="no"></label>
+<p>Specify a network to configure eth0, or leave this blank to inherit the selected profiles.</p>
+</fieldset>
+<fieldset hidden>
+<legend>Review and create</legend>
+<p>Check the destination and settings before creating this instance.</p>
+<dl id="review" class="grid grid-cols-1 sm:grid-cols-2 gap-4" translate="no"></dl>
+</fieldset>
+<div class="flex justify-between border-t border-slate-200 mt-7 pt-6">
+<button class="btn btn-outline" id="back" type="button" disabled>Back</button>
+<button class="btn primary" type="submit">Continue →</button>
+</div>
+</form>
+{{template "progress"}}
+</div>
+{{end}}
+
+{{define "actions"}}
+<div id="actions">
+{{if .CanOperate}}
+<div class="mt-5 flex flex-wrap items-center gap-3">
+{{if eq .Instance.Code 102}}<button class="btn primary" data-action="start">Start</button>{{end}}
+{{if eq .Instance.Code 103 113 110}}
+<button class="btn btn-outline" data-action="stop">Stop</button>
+{{if ne .Instance.Code 110}}
+<button class="btn btn-outline" data-action="restart">Restart</button>
+{{if .Writable}}
+<a class="btn btn-outline" href="/hosts/{{segment .Host}}/instances/{{segment .Instance.Name}}/terminal?project={{.Project}}" target="_blank" rel="noopener noreferrer">Open terminal ↗</a>
+{{end}}{{end}}
+{{if .Writable}}<button class="btn warning" data-action="force-stop">⚠ Force stop</button>
+{{end}}{{end}}
+{{if .CanDelete}}
+<button class="btn danger" data-action="delete" {{if .Instance.Active}}disabled aria-describedby="stop-first"{{end}}>Delete instance</button>
+{{if .Instance.Active}}<span id="stop-first" class="text-sm">Stop the instance before deleting it.</span>{{end}}
+{{end}}
+</div>
+{{end}}
+{{template "progress"}}
+<section class="panel p-6 mt-8">
+<div class="bar"><h2>Snapshots</h2>
+{{if .Writable}}<button class="btn btn-outline" data-action="create">+ Create snapshot</button>{{end}}</div>
+{{if .SnapshotError}}<p>Snapshots unavailable.</p>{{else}}
+{{range .Snapshots}}
+<div class="flex flex-wrap gap-3 items-center py-3 border-t border-slate-200">
+<b class="mr-auto break-all" translate="no">{{.}}</b>
+{{if $.Writable}}<button class="btn btn-sm btn-outline" data-action="restore" data-snapshot="{{.}}">Restore</button>{{end}}
+{{if $.CanDelete}}<button class="btn btn-sm danger" data-action="delete" data-snapshot="{{.}}">Delete</button>{{end}}
+</div>
+{{else}}<p>No snapshots yet.</p>{{end}}{{end}}
+</section>
+</div>
+{{if .CanOperate}}
+<dialog id="guard" class="modal" aria-labelledby="guard-title">
+<form class="modal-box space-y-4" autocomplete="off">
+<h2 id="guard-title"></h2><p id="consequence"></p>
+<code id="subject" translate="no"></code>
+<label id="prompt" hidden><span></span><input class="input w-full mt-2" translate="no" autocapitalize="off" spellcheck="false" maxlength="512"></label>
+<p id="guard-error" role="alert" class="text-red-700"></p>
+<div class="modal-action">
+<button class="btn" type="button">Cancel</button>
+<button type="submit" class="btn primary">Confirm</button>
+</div></form>
+</dialog>
+{{end}}
+{{end}}
+
+{{define "terminal"}}
+<section id="terminal-view">
+<div class="bar"><h1 translate="no">{{.Instance.Name}}</h1>
+<span translate="no">{{.Host}} / {{.Project}}</span>
+<select id="mode" aria-label="Terminal mode" class="select w-auto"><option value="exec">Exec · /bin/sh</option><option value="console">Serial console</option></select>
+<button id="connect" class="btn primary">Connect</button></div>
+<div class="panel overflow-hidden">
+<div class="flex gap-3 items-center p-4"><span id="connection" role="status">Disconnected</span><span id="idle" role="alert" class="text-amber-800"></span></div>
+<div id="pty" translate="no" dir="ltr"></div>
+</div>
+<p class="text-sm mt-4">Keep this tab open while working in other views. Reconnecting starts a new session.</p>
+</section>
+{{end}}

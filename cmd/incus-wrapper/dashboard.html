@@ -7,8 +7,16 @@
 <link rel="stylesheet" href="/assets/app.css">
 <script defer src="/assets/auth.js"></script>
 <script defer src="/assets/dashboard.js"></script>
+{{if eq .Screen "terminal"}}
+<link rel="stylesheet" href="/assets/vendor/xterm.css">
+<script defer nonce="{{.Nonce}}" src="/assets/vendor/xterm.js"></script>
+<script defer src="/assets/vendor/addon-fit.js"></script>
+<script defer src="/assets/terminal.js"></script>
+{{else if or (eq .Screen "wizard") (eq .Screen "instances/{name}")}}
+<script defer src="/assets/workflows.js"></script>
+{{end}}
 </head>
-<body class="console">
+<body class="console" data-host="{{.Host}}" data-project="{{.Project}}" data-instance="{{.Instance.Name}}">
 <svg class="hidden" aria-hidden="true">
 <symbol id="server" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h1m9 0h.1m2 0h.1M6 17.5h1m9 0h.1m2 0h.1"/></symbol>
 <symbol id="screen" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></symbol>
@@ -18,14 +26,16 @@
 <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
 </svg>
 <header><nav class="wrap flex items-center gap-5" aria-label="Main">
-<a class="brand" href="/" translate="no"><svg width="32" height="32" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true"><path d="m16 1 15 7-15 7L1 8zm-10 13 10 5 10-5 5 2-15 7-15-7zm0 8 10 5 10-5 5 2-15 7-15-7z"/></svg>Incus</a>
-<a class="tablink" href="/">Hosts</a>
+<a class="brand" href="/" {{if eq .Screen "terminal"}}target="_blank" rel="noopener noreferrer"{{end}} translate="no"><svg width="32" height="32" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true"><path d="m16 1 15 7-15 7L1 8zm-10 13 10 5 10-5 5 2-15 7-15-7zm0 8 10 5 10-5 5 2-15 7-15-7z"/></svg>Incus</a>
+<a class="tablink" href="/" {{if eq .Screen "terminal"}}target="_blank" rel="noopener noreferrer"{{end}}>Hosts</a>
 <div class="ml-auto text-sm text-slate-600 hidden sm:block"><span translate="no">{{.User.Username}}</span> · {{.User.Role}}</div>
 <button class="btn btn-ghost" id="logout">Sign out</button>
 </nav></header>
 <main class="wrap py-9">
 <p role="alert" class="text-red-700"></p>
-{{if .Problem}}
+{{if eq .Screen "terminal"}}{{template "terminal" .}}
+{{else if eq .Screen "wizard"}}{{template "wizard" .}}
+{{else if .Problem}}
 <h1>Resource unavailable</h1><p class="my-5">{{.Problem}}</p><a href="/">Back to hosts</a>
 {{else if eq .Screen "Hosts"}}
 <div class="bar"><h1>Hosts</h1>{{template "refresh"}}</div>
@@ -59,14 +69,14 @@
 <a class="section" {{if eq .Screen "operations"}}aria-current="page"{{end}} href="{{$base}}/operations?project={{.Project}}">Operations</a>
 </nav>
 {{if eq .Screen "instances"}}
-<div class="bar"><h1>Instances</h1>{{template "refresh"}}</div>
+<div class="bar"><h1>Instances</h1>{{template "refresh"}}{{if .Writable}}<a class="btn primary" href="{{$base}}/instances/new?project={{.Project}}">+ Create instance</a>{{end}}</div>
 <div class="bar">{{template "search" "instances"}}
-<select class="select w-auto" aria-label="Status" id="status"><option value="">All statuses</option><option>Running</option><option>Stopped</option><option>Frozen</option><option>Error</option></select>
+<select class="select w-auto" aria-label="Status" id="status"><option value="">All statuses</option><option>Running</option><option>Ready</option><option>Stopped</option><option>Frozen</option><option>Error</option></select>
 <select class="select w-auto" aria-label="Type" id="kind"><option value="">All types</option><option value="container">Container</option><option value="virtual-machine">Virtual machine</option></select></div>
 <div class="panel overflow-x-auto"><table class="table"><thead><tr><th>Name</th><th>Type</th><th>Status</th>{{if .Cluster}}<th>Member</th>{{end}}<th>CPU limit</th><th>Memory limit</th></tr></thead>
 <tbody>{{range .Instances}}
 <tr data-search="{{.Name}} {{.Member}}" data-kind="{{.Kind}}" data-status="{{.Status}}">
-<td><a translate="no" href="{{$base}}/instances/{{segment .Name}}?project={{$.Project}}">{{.Name}}</a></td><td>{{.Kind}}</td><td><span class="dot" data-state="{{.Status}}"></span>{{.Status}}</td>{{if $.Cluster}}<td translate="no">{{.Member}}</td>{{end}}<td>{{or .CPU "—"}}</td><td>{{or .Memory "—"}}</td></tr>
+<td><a translate="no" href="{{$base}}/instances/{{segment .Name}}{{if eq .Name "new"}}/detail{{end}}?project={{$.Project}}">{{.Name}}</a></td><td>{{.Kind}}</td><td><span class="dot" data-state="{{.Status}}"></span>{{.Status}}</td>{{if $.Cluster}}<td translate="no">{{.Member}}</td>{{end}}<td>{{or .CPU "—"}}</td><td>{{or .Memory "—"}}</td></tr>
 {{else}}<tr><td colspan="6">No instances in this project.</td></tr>{{end}}</tbody></table></div>
 {{else if eq .Screen "operations"}}
 <div class="bar"><h1>Operations</h1><span class="text-sm" id="live" role="status">Connecting…</span>{{template "refresh"}}</div>
@@ -91,6 +101,7 @@
 {{if $.Cluster}}<div><dt>Cluster member</dt><dd translate="no">{{.Member}}</dd></div>{{end}}
 <div><dt>Profiles</dt><dd translate="no">{{range .Profiles}}{{.}} {{else}}—{{end}}</dd></div></dl>
 {{end}}
+{{template "actions" .}}
 {{end}}
 {{end}}
 <p id="empty" class="py-5" hidden>No matching results.</p>

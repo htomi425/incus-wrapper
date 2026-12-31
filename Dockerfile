@@ -2,7 +2,7 @@ FROM node:lts-alpine AS assets
 WORKDIR /src
 COPY package*.json ./
 RUN npm ci --ignore-scripts
-COPY input.css ./
+COPY input.css build-terminal.mjs ./
 COPY cmd/incus-wrapper/*.html cmd/incus-wrapper/
 RUN npm run build
 
@@ -19,6 +19,7 @@ COPY internal/config/*.go internal/config/
 COPY internal/incuspool/*.go internal/incuspool/
 COPY cmd/incus-wrapper/*.go cmd/incus-wrapper/*.js cmd/incus-wrapper/*.html cmd/incus-wrapper/
 COPY --from=assets /src/cmd/incus-wrapper/app.css cmd/incus-wrapper/
+COPY --from=assets /src/cmd/incus-wrapper/vendor/ cmd/incus-wrapper/vendor/
 ARG VERSION=dev
 RUN go version && CGO_ENABLED=0 go build -trimpath -ldflags="-X main.version=${VERSION}" -o /incus-wrapper ./cmd/incus-wrapper
 

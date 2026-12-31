@@ -12,19 +12,7 @@ import (
 )
 
 func (g *Guard) dispatch(ctx context.Context, b binding) (incuspool.Operation, error) {
-	hub, err := g.pool.ProjectHub(b.host, b.project)
-	if err != nil {
-		return incuspool.Operation{}, err
-	}
-	ready, cancel := context.WithTimeout(ctx, 6*time.Second)
-	defer cancel()
-	if err := hub.WaitReady(ready); err != nil {
-		return incuspool.Operation{}, err
-	}
-	return hub.Mutate(func(s incus.InstanceServer) (incus.Operation, error) {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
+	return g.mutate(ctx, b, func(s incus.InstanceServer) (incus.Operation, error) {
 		name := strings.TrimPrefix(b.target, b.host+"/")
 		switch b.action {
 		case deleteInstance:
@@ -47,5 +35,23 @@ func (g *Guard) dispatch(ctx context.Context, b binding) (incuspool.Operation, e
 		default:
 			return nil, errors.New("unknown mutation")
 		}
+	})
+}
+
+func (g *Guard) mutate(ctx context.Context, b binding, action func(incus.InstanceServer) (incus.Operation, error)) (incuspool.Operation, error) {
+	hub, err := g.pool.ProjectHubContext(ctx, b.host, b.project)
+	if err != nil {
+		return incuspool.Operation{}, err
+	}
+	ready, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	if err := hub.WaitReady(ready); err != nil {
+		return incuspool.Operation{}, err
+	}
+	return hub.Mutate(func(s incus.InstanceServer) (incus.Operation, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return action(s)
 	})
 }

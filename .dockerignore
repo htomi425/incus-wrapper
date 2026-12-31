@@ -14,3 +14,4 @@
 !internal/audit/*.go
 !internal/guard/*.go
 !internal/terminal/*.go
+!build-terminal.mjs

@@ -28,28 +28,62 @@ import (
 const site = "https://ui.example.org"
 
 type mockHost struct {
-	canceled atomic.Bool
-	progress atomic.Int32
-	notify   chan struct{}
+	canceled   atomic.Bool
+	progress   atomic.Int32
+	state      atomic.Int32
+	notify     chan struct{}
+	created    chan api.InstancesPost
+	saved      chan api.InstanceSnapshotsPost
+	finished   atomic.Bool
+	subscribed atomic.Bool
 }
 
 func (m *mockHost) serve(w http.ResponseWriter, r *http.Request) {
 	resp := api.ResponseRaw{Type: api.SyncResponse, Metadata: []string{}}
 	app := api.Instance{Name: "web-01", Project: "lab", Type: "container", StatusCode: api.Running, Location: "member-01", ExpandedConfig: api.ConfigMap{"limits.cpu": "2", "limits.memory": "4GiB", "user.secret": "private-marker"}}
 	op := api.Operation{ID: "job-1", Description: "Copying instance", StatusCode: api.Running, MayCancel: true, Metadata: map[string]any{"fds": "private-marker", "progress": map[string]int32{"percent": m.progress.Load()}}}
+	if state := m.state.Load(); state != 0 {
+		app.StatusCode = api.StatusCode(state)
+	}
 	if m.canceled.Load() {
 		op.StatusCode = api.Cancelled
+	}
+	if m.finished.Load() {
+		op.StatusCode = api.Success
 	}
 	switch r.URL.Path {
 	case "/":
 		resp.Metadata = []string{"/1.0"}
 	case "/1.0":
 		resp.Metadata = map[string]any{"auth": "trusted", "api_extensions": []string{"instances", "projects"}, "environment": map[string]string{"server_version": "7.8.0"}}
+	case "/1.0/profiles/default":
+		resp.Metadata = map[string]any{"name": "default", "devices": api.DevicesMap{"disk0": {"type": "disk", "path": "/", "size": "10GiB", "pool": "old"}, "lan0": {"type": "nic", "name": "eth0"}}}
 	case "/1.0/projects":
 		resp.Metadata = []string{"/1.0/projects/lab"}
 	case "/1.0/instances":
+		if r.Method == "POST" {
+			var req api.InstancesPost
+			if !m.subscribed.Load() || json.NewDecoder(r.Body).Decode(&req) != nil {
+				w.WriteHeader(400)
+				return
+			}
+			m.created <- req
+			resp.Type, resp.Metadata = api.AsyncResponse, op
+		}
 		if r.URL.Query().Get("recursion") == "1" {
 			resp.Metadata = []api.Instance{app, {Name: "private-marker", Project: "other"}}
+		}
+	case "/1.0/instances/web-01/snapshots":
+		if r.Method == "POST" {
+			var req api.InstanceSnapshotsPost
+			if !m.subscribed.Load() || json.NewDecoder(r.Body).Decode(&req) != nil {
+				w.WriteHeader(400)
+				return
+			}
+			m.saved <- req
+			resp.Type, resp.Metadata = api.AsyncResponse, op
+		} else {
+			resp.Metadata = []string{"/1.0/instances/web-01/snapshots/before-change"}
 		}
 	case "/1.0/instances/web-01":
 		resp.Metadata = app
@@ -63,6 +97,7 @@ func (m *mockHost) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		resp.Metadata = op
 	case "/1.0/events":
+		m.subscribed.Store(true)
 		up := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return len(r.Header.Values("Origin")) == 0 }}
 		c, err := up.Upgrade(w, r, nil)
 		if err != nil {
@@ -86,6 +121,9 @@ func (m *mockHost) serve(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(403)
 			return
 		}
+	}
+	if resp.Type == api.AsyncResponse {
+		w.WriteHeader(202)
 	}
 	_ = json.NewEncoder(w).Encode(resp)
 }
@@ -154,7 +192,7 @@ func (c *uiClient) request(method, path, body string, want int) string {
 
 func loginUI(t *testing.T, role string) (*uiClient, *mockHost) {
 	t.Helper()
-	m := &mockHost{notify: make(chan struct{})}
+	m := &mockHost{notify: make(chan struct{}), created: make(chan api.InstancesPost, 1), saved: make(chan api.InstanceSnapshotsPost, 1)}
 	m.progress.Store(31)
 	socket := mockSocket(t, m.serve)
 	forbidden := mockSocket(t, func(w http.ResponseWriter, r *http.Request) {

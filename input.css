@@ -48,3 +48,15 @@
   .console .wrap { gap:.75rem; }
   .console #logout { margin-left:auto; }
 }
+
+.console .primary { color:white; background:var(--accent); border-color:var(--accent); }
+.console .danger { color:#b91c1c; border-color:#fca5a5; background:#fff1f2; }
+.console .warning { color:#854d0e; border-color:#f59e0b; background:#fef3c7; }
+.console .btn:disabled { opacity:.55; }
+.console #wizard fieldset:not([hidden]) { display:grid; gap:1.3rem; }
+#wizard legend { font-size:1.4rem; font-weight:700; margin-bottom:1rem; }
+#wizard fieldset p { color:#515977; }
+#wizard :is(input,select) { display:block; width:100%; margin-top:.4rem; }
+#pty { height:clamp(20rem,68dvh,80rem); background:#101524; }
+#pty .xterm { height:100%; padding:1rem; }
+#subject,#operation-id { overflow-wrap:anywhere; }

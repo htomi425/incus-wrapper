@@ -25,7 +25,7 @@ import (
 	"github.com/htomi425/incus-wrapper/internal/incuspool"
 )
 
-//go:embed index.html login.html dashboard.html dashboard.js auth.js app.css
+//go:embed *.html *.js app.css vendor
 var assets embed.FS
 
 var version = "dev"
@@ -64,7 +64,7 @@ func run() error {
 	flag.StringVar(&settings.UsersFile, "users", "", "path to external users YAML")
 	flag.StringVar(&settings.PublicOrigin, "public-origin", "", "browser-facing HTTPS origin")
 	flag.DurationVar(&settings.TTL, "session-ttl", 8*time.Hour, "absolute session lifetime")
-	flag.BoolVar(&settings.OperatorCanDelete, "operator-can-delete", false, "allow operators to delete instances")
+	flag.BoolVar(&settings.OperatorCanDelete, "operator-can-delete", false, "allow operators to delete instances and snapshots")
 	proxy := flag.String("trusted-proxy", "", "exclusive login proxy IP that overwrites X-Real-IP")
 	auditPath := flag.String("audit-log", "", "append-only JSONL file (default stdout)")
 	ttl := flag.Duration("confirm-token-ttl", time.Minute, "confirmation lifetime")

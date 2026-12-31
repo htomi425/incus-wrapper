@@ -337,3 +337,20 @@ func (p *Pool) Client(ctx context.Context, id string) (incus.InstanceServer, err
 	}
 	return clientContext(server, ctx)
 }
+
+// Completed reads an existing project's final outcome without creating a hub.
+func (p *Pool) Completed(host, project, id string) (Operation, bool) {
+	e := p.hosts[host]
+	if e == nil || e.lock(p.ctx) != nil {
+		return Operation{}, false
+	}
+	hub := e.hubs[project]
+	e.unlock()
+	if hub == nil {
+		return Operation{}, false
+	}
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	op, ok := hub.ops[id]
+	return op, ok && op.StatusCode.IsFinal()
+}
