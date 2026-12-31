@@ -62,6 +62,7 @@ type Pool struct {
 type entry struct {
 	mu         sync.Mutex
 	host       config.Host
+	hub        *Hub
 	server     incus.InstanceServer
 	extensions []string
 }
@@ -79,6 +80,9 @@ func (p *Pool) Close() {
 	p.cancel()
 	for _, e := range p.hosts {
 		e.mu.Lock()
+		if e.hub != nil {
+			e.hub.Close()
+		}
 		if e.server != nil {
 			e.server.Disconnect()
 			e.server = nil
@@ -111,7 +115,7 @@ func (p *Pool) Get(id string) (incus.InstanceServer, []string, error) {
 
 func (p *Pool) connect(h config.Host) (incus.InstanceServer, []string, error) {
 	client := &http.Client{Timeout: 15 * time.Second}
-	args := &incus.ConnectionArgs{HTTPClient: client, SkipGetServer: true, MaxResponseSize: 16 << 20}
+	args := &incus.ConnectionArgs{HTTPClient: client, SkipGetServer: true, SkipGetEvents: true, MaxResponseSize: 16 << 20}
 	var server incus.InstanceServer
 	var err error
 	switch h.Transport {
@@ -186,4 +190,22 @@ func verifyPin(pin string) func(tls.ConnectionState) error {
 		}
 		return errors.New("server certificate fingerprint mismatch")
 	}
+}
+
+// Hub starts a single shared subscription on demand. The pool owns shutdown.
+func (p *Pool) Hub(id string) (*Hub, error) {
+	server, _, err := p.Get(id)
+	if err != nil {
+		return nil, err
+	}
+	e := p.hosts[id]
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := p.ctx.Err(); err != nil {
+		return nil, err
+	}
+	if e.hub == nil {
+		e.hub = newHub(id, server)
+	}
+	return e.hub, nil
 }

@@ -1,0 +1,218 @@
+package incuspool
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/htomi425/incus-wrapper/internal/config"
+	incus "github.com/lxc/incus/v7/client"
+	"github.com/lxc/incus/v7/shared/api"
+)
+
+func nextEvent(t *testing.T, feed <-chan Event, kind string) Event {
+	t.Helper()
+	timer := time.NewTimer(8 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case e, ok := <-feed:
+			if !ok {
+				t.Fatal("feed closed")
+			}
+			if e.Type == kind {
+				return e
+			}
+		case <-timer.C:
+			t.Fatalf("no %s event", kind)
+		}
+	}
+}
+
+// Exercise the real SDK over a Unix socket, including the WebSocket upgrade.
+func TestHub(t *testing.T) {
+	var streams, lists, deletes, waits atomic.Int32
+	var allowed atomic.Bool
+	sockets := make(chan *websocket.Conn, 4)
+	start := make(chan struct{})
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/", "/1.0":
+			fixture(w, r)
+		case "/1.0/events":
+			if r.URL.Query().Get("type") != "operation,logging,lifecycle" || r.URL.Query().Get("project") != "lab" {
+				t.Errorf("wrong subscription %s", r.URL)
+			}
+			select {
+			case <-start:
+			case <-r.Context().Done():
+				return
+			}
+			up := websocket.Upgrader{}
+			conn, err := up.Upgrade(w, r, nil)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			streams.Add(1)
+			sockets <- conn
+		case "/1.0/operations":
+			lists.Add(1)
+			if streams.Load() > 1 {
+				_, _ = fmt.Fprint(w, `{"type":"sync","metadata":{"running":[{"id":"new","status_code":103}]}}`)
+				return
+			}
+			_, _ = fmt.Fprint(w, `{"type":"sync","metadata":{}}`)
+		case "/1.0/instances":
+			if r.Method == "POST" {
+				if streams.Load() != 1 {
+					t.Error("mutation without exactly one subscription")
+				}
+				w.WriteHeader(202)
+				_, _ = fmt.Fprint(w, `{"type":"async","metadata":{"id":"job","status_code":103,"metadata":{"fds":"sentinel"}}}`)
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"type":"sync","metadata":["/1.0/instances/i%d"]}`, streams.Load())
+		case "/1.0/operations/job/wait":
+			waits.Add(1)
+			if r.URL.Query().Get("timeout") != "5" {
+				t.Error("unbounded wait")
+			}
+			_, _ = fmt.Fprint(w, `{"type":"sync","metadata":{"id":"job","status_code":200}}`)
+		case "/1.0/operations/job":
+			if r.Method == "DELETE" {
+				deletes.Add(1)
+			}
+			_, _ = fmt.Fprintf(w, `{"type":"sync","metadata":{"id":"job","status_code":103,"may_cancel":%t}}`, allowed.Load())
+		default:
+			_, _ = fmt.Fprint(w, `{"type":"sync","metadata":[]}`)
+		}
+	}))
+	if err := srv.Listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "events.sock")
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Listener = l
+	srv.Start()
+	defer srv.Close()
+	p := New([]config.Host{{ID: "a", Transport: "unix", UnixSocket: path, DefaultProject: "lab"}}, config.Options{})
+	defer p.Close()
+	hub, err := p.Hub("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := p.Hub("a")
+	if err != nil || again != hub {
+		t.Fatal("duplicate hub")
+	}
+	feed, release := hub.Subscribe()
+	defer release()
+	create := func(s incus.InstanceServer) (incus.Operation, error) {
+		op, _, err := s.RawOperation("POST", "/instances", nil, "")
+		return op, err
+	}
+	if _, err := hub.Mutate(create); !errors.Is(err, errOffline) {
+		t.Fatal("allowed before subscription")
+	}
+	close(start)
+	nextEvent(t, feed, "resync")
+	conn := <-sockets
+	op, err := hub.Mutate(create)
+	if err != nil || op.StatusCode != 103 {
+		t.Fatalf("mutate: %v %v", op, err)
+	}
+	nextEvent(t, feed, "operation")
+	var conflict *Error
+	if !errors.As(hub.Cancel("job"), &conflict) || conflict.Status != 409 || deletes.Load() != 0 {
+		t.Fatal("cancel should be refused")
+	}
+	allowed.Store(true)
+	if err := hub.Cancel("job"); err != nil || deletes.Load() != 1 {
+		t.Fatalf("cancel: %v", err)
+	}
+	for _, kind := range []string{"logging", "lifecycle", "operation"} {
+		if err := conn.WriteJSON(api.Event{Type: kind, Location: "member", Metadata: json.RawMessage(`{"level":"info","action":"started","id":"job","status_code":104,"metadata":{"fds":"sentinel"},"message":"sentinel"}`)}); err != nil {
+			t.Fatal(err)
+		}
+		e := nextEvent(t, feed, kind)
+		data, err := json.Marshal(e)
+		if err != nil || e.HostID != "a" || e.Location != "member" || strings.Contains(string(data), "sentinel") {
+			t.Fatal("unsafe event envelope")
+		}
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	final := nextEvent(t, feed, "operation").Payload.(Operation)
+	if final.StatusCode != api.Success || waits.Load() != 1 {
+		t.Fatalf("fallback: %+v", final)
+	}
+	refreshed := nextEvent(t, feed, "resync")
+	second := <-sockets
+	defer func() { _ = second.Close() }()
+	names := refreshed.Payload.(map[string][]string)["instances"]
+	if len(names) != 1 || names[0] != "i2" || lists.Load() != 2 || len(hub.Operations()) != 2 {
+		t.Fatalf("incomplete resync: %v %v", names, hub.Operations())
+	}
+}
+
+func TestTrackerOrdering(t *testing.T) {
+	h := &Hub{online: true, ops: make(map[string]Operation)}
+	h.record(api.Operation{ID: "a", StatusCode: api.Success})
+	h.record(api.Operation{ID: "a", StatusCode: api.Running})
+	if h.Operations()[0].StatusCode != api.Success {
+		t.Fatal("terminal state regressed")
+	}
+	for i := range 120 {
+		h.record(api.Operation{ID: fmt.Sprint(i), StatusCode: api.Cancelled})
+	}
+	if len(h.Operations()) != 100 {
+		t.Fatal("completed history not bounded")
+	}
+}
+
+type earlyResult struct{ incus.Operation }
+
+func (earlyResult) Get() api.Operation {
+	return api.Operation{ID: "fast", StatusCode: api.OperationCreated}
+}
+
+func TestEventBeforeResponse(t *testing.T) {
+	h := &Hub{ctx: t.Context(), online: true, ops: make(map[string]Operation), listeners: make(map[chan Event]struct{})}
+	slow, release := h.Subscribe()
+	defer release()
+	result, err := h.Mutate(func(incus.InstanceServer) (incus.Operation, error) {
+		h.record(api.Operation{ID: "fast", StatusCode: api.Success})
+		return earlyResult{}, nil
+	})
+	if err != nil || result.StatusCode != api.Success {
+		t.Fatal("early completion overwritten")
+	}
+	for range 40 {
+		h.receive(api.Event{Type: "logging", Metadata: json.RawMessage(`{"level":"info"}`)})
+	}
+	select {
+	case _, ok := <-slow:
+		if !ok {
+			t.Fatal("expected buffered events")
+		}
+	default:
+		t.Fatal("no events")
+	}
+	if len(h.listeners) != 0 {
+		t.Fatal("lagging subscriber still registered")
+	}
+}
