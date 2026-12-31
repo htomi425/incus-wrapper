@@ -125,6 +125,8 @@ func New(opts Options) (*Service, error) {
 }
 func (s *Service) Configured() bool { return len(s.users) > 0 }
 
+var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
 func canonicalOrigin(raw string) (string, error) {
 	invalid := errors.New("public origin must be an HTTPS origin without a path")
 	u, err := url.Parse(raw)
@@ -138,8 +140,8 @@ func canonicalOrigin(raw string) (string, error) {
 			host = "[" + host + "]"
 		}
 	} else {
-		for _, r := range host {
-			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '.') {
+		for _, label := range strings.Split(host, ".") {
+			if !dnsLabel.MatchString(label) {
 				return "", invalid
 			}
 		}

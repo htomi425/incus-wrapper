@@ -276,3 +276,23 @@ func TestCanonicalOrigin(t *testing.T) {
 		}
 	}
 }
+
+func TestIPv6Quota(t *testing.T) {
+	s, err := New(Options{TTL: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ip := netip.MustParseAddr("2001:db8::1")
+	for i := range 100 {
+		if s.allowAttempt(ip) != (i < 10) {
+			t.Fatalf("unexpected quota at attempt %d", i)
+		}
+		ip = ip.Next()
+	}
+	if len(s.attempts) != 1 || !s.allowAttempt(netip.MustParseAddr("2001:db8:0:1::1")) {
+		t.Fatal("IPv6 quota should apply per /64")
+	}
+	if !s.allowAttempt(netip.MustParseAddr("::ffff:192.0.2.1")) || !s.allowAttempt(netip.MustParseAddr("192.0.2.1")) || len(s.attempts) != 3 {
+		t.Fatal("mapped IPv4 addresses should share a quota")
+	}
+}

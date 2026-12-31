@@ -114,5 +114,5 @@ untrusted peers. Without the flag the immediate peer IP is used and
 forwarding headers are ignored. This mode is for direct connections.
 
 The server limits validly formatted login attempts to 10 per minute per
-client IP with four concurrent password checks. Sessions and limits are
+IPv4 address or IPv6 /64, with four concurrent password checks. Sessions and limits are
 process-local. Run one replica.

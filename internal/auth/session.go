@@ -95,6 +95,11 @@ func (s *Service) clientIP(r *http.Request) (netip.Addr, bool) {
 }
 
 func (s *Service) allowAttempt(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	// IPv6 privacy addresses within the same subnet share one quota.
+	if ip.Is6() {
+		ip = netip.PrefixFrom(ip.WithZone(""), 64).Masked().Addr()
+	}
 	key := ip.String()
 	s.mu.Lock()
 	defer s.mu.Unlock()
