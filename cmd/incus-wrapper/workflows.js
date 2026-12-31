@@ -2,7 +2,7 @@
 
 (() => {
   const {host, project, instance} = document.body.dataset;
-  const api = "hosts/" + encodeURIComponent(host);
+  const api = "/api/v1/hosts/" + encodeURIComponent(host);
   const views = "/hosts/" + encodeURIComponent(host);
   const instancePath = "/instances/" + encodeURIComponent(instance);
   const detailPath = name => "/instances/" + encodeURIComponent(name) + (name === "new" ? "/detail" : "");
@@ -12,20 +12,11 @@
   const dialog = document.querySelector("#guard");
   const query = selected => "?" + new URLSearchParams({project: selected});
 
-  async function request(path, options = {}) {
-    // Construct the origin independently. Only the path and encoded query
-    // can vary, and path normalization must leave us under this host.
-    const endpoint = new URL("/api/v1/", location.origin);
-    const [route, params = ""] = path.split("?");
-    endpoint.pathname += route;
-    endpoint.search = params;
-    if (endpoint.pathname !== "/api/v1/auth/me" &&
-        !endpoint.pathname.startsWith("/api/v1/" + api + "/")) {
-      throw new Error("Invalid API route");
-    }
-    const res = await fetch(endpoint, {
-      ...options, mode: "same-origin", redirect: "error", signal: AbortSignal.timeout(90000),
-    });
+  function options() {
+    return {mode: "same-origin", redirect: "error", signal: AbortSignal.timeout(90000)};
+  }
+
+  async function responseData(res) {
     if (res.status === 401) location.replace("/login");
     if (!res.ok) {
       const error = new Error(({
@@ -44,12 +35,13 @@
     return data;
   }
 
-  async function mutate(path, body, method = "POST") {
-    const me = await request("auth/me");
-    return request(api + path, {
-      method, headers: {"Content-Type": "application/json", "X-CSRF-Token": me.csrf_token},
+  async function mutationOptions(body, method = "POST") {
+    const me = await responseData(await fetch("/api/v1/auth/me", options()));
+    return {
+      ...options(), method,
+      headers: {"Content-Type": "application/json", "X-CSRF-Token": me.csrf_token},
       body: JSON.stringify(body),
-    });
+    };
   }
 
   function message(error) {
@@ -90,7 +82,7 @@
     }
     async function poll() {
       try {
-        const op = await request(path);
+        const op = await responseData(await fetch(path, options()));
         failures = 0;
         update(op);
       } catch (error) {
@@ -198,7 +190,8 @@
       const selected = value("project");
       const body = settings();
       try {
-        const result = await mutate("/instances" + query(selected), body);
+        const init = await mutationOptions(body);
+        const result = await responseData(await fetch(api + "/instances" + query(selected), init));
         track(result, views + detailPath(body.name) + query(selected));
       } catch (error) {
         alert.textContent = message(error);
@@ -256,16 +249,24 @@
 
   async function dispatch(typed) {
     const suffix = query(project);
-    const resource = instancePath + (snapshot ? "/snapshots/" + encodeURIComponent(snapshot) : "");
+    const base = api + instancePath;
+    const resource = base + (snapshot ? "/snapshots/" + encodeURIComponent(snapshot) : "");
     if (action === "delete") {
-      const proof = await mutate("/confirm-tokens" + suffix, {
+      const init = await mutationOptions({
         action: snapshot ? "snapshot.delete" : "instance.delete", target, snapshot,
       });
-      return mutate(resource + suffix, {confirm_target: typed, confirm_token: proof.confirm_token}, "DELETE");
+      const proof = await responseData(await fetch(api + "/confirm-tokens" + suffix, init));
+      const remove = await mutationOptions({confirm_target: typed, confirm_token: proof.confirm_token}, "DELETE");
+      return responseData(await fetch(resource + suffix, remove));
     }
-    if (action === "create") return mutate(instancePath + "/snapshots" + suffix, {name: typed});
-    if (action === "restore") return mutate(resource + "/restore" + suffix, {});
-    return mutate(instancePath + "/state" + suffix, {action});
+    if (action === "create") {
+      const init = await mutationOptions({name: typed});
+      return responseData(await fetch(base + "/snapshots" + suffix, init));
+    }
+    if (action === "restore") {
+      return responseData(await fetch(resource + "/restore" + suffix, await mutationOptions({})));
+    }
+    return responseData(await fetch(base + "/state" + suffix, await mutationOptions({action})));
   }
 
   form.addEventListener("submit", async event => {
