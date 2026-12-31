@@ -29,7 +29,7 @@ func TestCreateAndTrack(t *testing.T) {
 		t.Fatal("missing operation")
 	}
 	req := <-m.created
-	if req.Name != "build-01" || req.Type != "virtual-machine" || req.Source.Alias != "debian/13" || req.Source.Mode != "pull" || req.Config["limits.cpu"] != "2" || req.Config["limits.memory"] != "2048MiB" || req.Devices["root"]["size"] != "20GiB" || req.Devices["eth0"]["network"] != "incusbr0" || len(req.Profiles) != 1 {
+	if req.Name != "build-01" || req.Type != "virtual-machine" || req.Source.Alias != "debian/13" || req.Source.Mode != "pull" || req.Config["limits.cpu"] != "2" || req.Config["limits.memory"] != "2048MiB" || req.Devices["disk0"]["size"] != "20GiB" || req.Devices["lan0"]["network"] != "incusbr0" || len(req.Profiles) != 1 {
 		t.Fatal("incorrect upstream settings")
 	}
 	path := apiHost + "/operations/job-1"

@@ -52,6 +52,8 @@ func (m *mockHost) serve(w http.ResponseWriter, r *http.Request) {
 		resp.Metadata = []string{"/1.0"}
 	case "/1.0":
 		resp.Metadata = map[string]any{"auth": "trusted", "api_extensions": []string{"instances", "projects"}, "environment": map[string]string{"server_version": "7.8.0"}}
+	case "/1.0/profiles/default":
+		resp.Metadata = map[string]any{"name": "default", "devices": api.DevicesMap{"disk0": {"type": "disk", "path": "/", "size": "10GiB", "pool": "old"}, "lan0": {"type": "nic", "name": "eth0"}}}
 	case "/1.0/projects":
 		resp.Metadata = []string{"/1.0/projects/lab"}
 	case "/1.0/instances":

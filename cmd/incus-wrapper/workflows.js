@@ -13,7 +13,13 @@
   const query = selected => "?" + new URLSearchParams({project: selected});
 
   async function request(path, options = {}) {
-    const res = await fetch(path, {...options, signal: AbortSignal.timeout(90000)});
+    const url = new URL(path, location.origin);
+    if (url.origin !== location.origin || !url.pathname.startsWith("/api/v1/")) {
+      throw new Error("Invalid API route");
+    }
+    const res = await fetch(url, {
+      ...options, mode: "same-origin", redirect: "error", signal: AbortSignal.timeout(90000),
+    });
     if (res.status === 401) location.replace("/login");
     if (!res.ok) {
       const error = new Error(({
@@ -100,7 +106,9 @@
     else document.querySelector("#actions").querySelectorAll("button").forEach(b => b.disabled = false);
   }
 
-  if (wizard) {
+  if (wizard) setupWizard();
+
+  function setupWizard() {
     const fields = wizard.elements;
     const panels = [...wizard.querySelectorAll("fieldset")];
     const steps = document.querySelectorAll(".step");
@@ -172,7 +180,7 @@
       event.preventDefault();
       if (wizard.inert || value("host") !== host) return;
       fields.pool.required = Boolean(value("disk"));
-      for (const input of panels[index].querySelectorAll("input,select")) {
+      for (const input of panels.at(index).querySelectorAll("input,select")) {
         if (!input.reportValidity()) return;
       }
       if (index < 4) return show(index + 1);
@@ -199,26 +207,26 @@
   const failure = dialog.querySelector("#guard-error");
   const target = host + "/" + instance;
   let action, snapshot;
-  const consequences = {
+  const consequences = new Map(Object.entries({
     start: "Start this instance.", stop: "Request a graceful shutdown.",
     restart: "Running services will be interrupted.",
     "force-stop": "Power off immediately. Unsaved changes may be lost.",
     restore: "Replace the current instance data with this snapshot.",
     create: "Save a snapshot of the current instance.",
     delete: "This permanently removes the selected resource.",
-  };
-  const labels = {
+  }));
+  const labels = new Map(Object.entries({
     start: "Start", stop: "Stop", restart: "Restart", "force-stop": "Force stop",
     restore: "Restore snapshot", create: "Create snapshot", delete: "Delete",
-  };
+  }));
   for (const button of document.querySelectorAll("[data-action]")) {
     button.addEventListener("click", () => {
       action = button.dataset.action;
       snapshot = button.dataset.snapshot || "";
       const critical = action === "delete";
-      const text = critical ? "Delete " + (snapshot ? "snapshot" : "instance") : labels[action];
+      const text = critical ? "Delete " + (snapshot ? "snapshot" : "instance") : labels.get(action);
       dialog.querySelector("h2").textContent = text;
-      dialog.querySelector("#consequence").textContent = consequences[action];
+      dialog.querySelector("#consequence").textContent = consequences.get(action);
       dialog.querySelector("#subject").textContent = target + (snapshot ? " · " + snapshot : "") + " · " + project;
       failure.textContent = "";
       prompt.hidden = !critical && action !== "create";

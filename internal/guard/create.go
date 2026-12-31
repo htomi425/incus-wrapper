@@ -2,6 +2,7 @@ package guard
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -75,6 +76,9 @@ func (in createRequest) build() (api.InstancesPost, bool) {
 		}
 	}
 	req.Name, req.Type, req.Profiles = in.Name, in.Type, in.Profiles
+	if req.Profiles == nil {
+		req.Profiles = []string{"default"}
+	}
 	s := in.Source
 	req.Source = api.InstanceSource{Type: s.Type, Fingerprint: s.Fingerprint, Alias: s.Alias, Server: s.Server, Protocol: s.Protocol, Mode: s.Mode}
 	req.Config = api.ConfigMap{}
@@ -104,10 +108,74 @@ func (in createRequest) build() (api.InstancesPost, bool) {
 	return req, true
 }
 
+// Incus overlays profile devices by key, replacing each device in full.
+// Keep inherited root options and the existing guest interface's key.
+func applyDevices(req *api.InstancesPost, inherited api.DevicesMap) error {
+	overrides := api.DevicesMap{}
+	for key, changes := range req.Devices {
+		var match string
+		for name, dev := range inherited {
+			root := key == "root" && dev["type"] == "disk" && dev["path"] == "/"
+			nic := key == "eth0" && dev["type"] == "nic" && (dev["name"] == "eth0" || (dev["name"] == "" && name == "eth0"))
+			if root || nic {
+				if match != "" {
+					return deviceConflict()
+				}
+				match = name
+			}
+		}
+		if match == "" {
+			if _, exists := inherited[key]; exists {
+				return deviceConflict()
+			}
+			match = key
+		}
+		if inherited[match] != nil {
+			device := maps.Clone(inherited[match])
+			if key == "eth0" {
+				// A managed network selects the backend and parent itself.
+				delete(device, "nictype")
+				delete(device, "parent")
+			}
+			maps.Copy(device, changes)
+			overrides[match] = device
+		} else {
+			overrides[match] = changes
+		}
+	}
+	req.Devices = overrides
+	return nil
+}
+
+func deviceConflict() error {
+	return &incuspool.Error{Status: 409, Code: "profile_device_conflict", Message: "Conflicting profile devices"}
+}
+
+func (g *Guard) resolveDevices(ctx context.Context, b binding, req *api.InstancesPost) error {
+	if len(req.Devices) == 0 || len(req.Profiles) == 0 {
+		return nil
+	}
+	client, err := g.pool.Client(ctx, b.host)
+	if err != nil {
+		return err
+	}
+	client = client.UseProject(b.project)
+	inherited := api.DevicesMap{}
+	for _, name := range req.Profiles {
+		profile, _, err := client.GetProfile(name)
+		if err != nil {
+			return err
+		}
+		maps.Copy(inherited, profile.Devices)
+	}
+	return applyDevices(req, inherited)
+}
+
 func (g *Guard) create(snapshot bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		rec := audit.From(r)
 		var b binding
+		var post api.InstancesPost
 		var action func(incus.InstanceServer) (incus.Operation, error)
 		if snapshot {
 			var input struct {
@@ -128,7 +196,8 @@ func (g *Guard) create(snapshot bool) http.HandlerFunc {
 				deny(w, rec, 400, "invalid_instance")
 				return
 			}
-			post, ok := input.build()
+			var ok bool
+			post, ok = input.build()
 			if !ok {
 				deny(w, rec, 400, "invalid_instance")
 				return
@@ -139,6 +208,11 @@ func (g *Guard) create(snapshot bool) http.HandlerFunc {
 		if !g.authorize(w, r, &b, false) {
 			return
 		}
-		g.submit(w, r, b, func(ctx context.Context, b binding) (incuspool.Operation, error) { return g.mutate(ctx, b, action) })
+		g.submit(w, r, b, func(ctx context.Context, b binding) (incuspool.Operation, error) {
+			if err := g.resolveDevices(ctx, b, &post); err != nil {
+				return incuspool.Operation{}, err
+			}
+			return g.mutate(ctx, b, action)
+		})
 	}
 }
