@@ -108,7 +108,7 @@ func TestViewerAndAdmin(t *testing.T) {
 		state                         int32
 		stop, restart, start, blocked bool
 	}{
-		{113, true, true, false, true}, {110, true, false, false, true}, {102, false, false, true, false},
+		{113, true, true, false, true}, {110, true, false, false, true}, {102, false, false, true, false}, {112, false, false, false, false},
 	} {
 		m.state.Store(tc.state)
 		page := admin.request("GET", detail, "", 200)

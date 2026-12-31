@@ -43,6 +43,7 @@ type hostRow struct {
 	Extensions int    `json:"extension_count"`
 }
 type instanceRow struct {
+	Active       bool           `json:"-"`
 	Name         string         `json:"name"`
 	Kind         string         `json:"type"`
 	Member       string         `json:"location"`
@@ -335,7 +336,7 @@ func (v *view) load(client incus.InstanceServer, name string) (any, error) {
 }
 
 func summary(i api.Instance) instanceRow {
-	return instanceRow{Name: i.Name, Kind: string(i.Type), Member: i.Location, Status: i.StatusCode.String(), Code: i.StatusCode, Architecture: i.Architecture, CPU: i.ExpandedConfig["limits.cpu"], Memory: i.ExpandedConfig["limits.memory"], Devices: len(i.ExpandedDevices), Profiles: i.Profiles}
+	return instanceRow{Active: i.IsActive(), Name: i.Name, Kind: string(i.Type), Member: i.Location, Status: i.StatusCode.String(), Code: i.StatusCode, Architecture: i.Architecture, CPU: i.ExpandedConfig["limits.cpu"], Memory: i.ExpandedConfig["limits.memory"], Devices: len(i.ExpandedDevices), Profiles: i.Profiles}
 }
 
 var percent = regexp.MustCompile(`(?:^|[^0-9.])([0-9]{1,3})%`)

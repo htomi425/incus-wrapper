@@ -75,8 +75,8 @@
 {{if .Writable}}<button class="btn warning" data-action="force-stop">⚠ Force stop</button>
 {{end}}{{end}}
 {{if .CanDelete}}
-<button class="btn danger" data-action="delete" {{if ne .Instance.Code 102}}disabled aria-describedby="stop-first"{{end}}>Delete instance</button>
-{{if ne .Instance.Code 102}}<span id="stop-first" class="text-sm">Stop the instance before deleting it.</span>{{end}}
+<button class="btn danger" data-action="delete" {{if .Instance.Active}}disabled aria-describedby="stop-first"{{end}}>Delete instance</button>
+{{if .Instance.Active}}<span id="stop-first" class="text-sm">Stop the instance before deleting it.</span>{{end}}
 {{end}}
 </div>
 {{end}}

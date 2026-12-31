@@ -13,11 +13,17 @@
   const query = selected => "?" + new URLSearchParams({project: selected});
 
   async function request(path, options = {}) {
-    const hostPrefix = "/api/v1/" + api + "/";
-    if (path !== "auth/me" && !new URL("/api/v1/" + path, location.origin).pathname.startsWith(hostPrefix)) {
+    // Construct the origin independently. Only the path and encoded query
+    // can vary, and path normalization must leave us under this host.
+    const endpoint = new URL("/api/v1/", location.origin);
+    const [route, params = ""] = path.split("?");
+    endpoint.pathname += route;
+    endpoint.search = params;
+    if (endpoint.pathname !== "/api/v1/auth/me" &&
+        !endpoint.pathname.startsWith("/api/v1/" + api + "/")) {
       throw new Error("Invalid API route");
     }
-    const res = await fetch("/api/v1/" + path, {
+    const res = await fetch(endpoint, {
       ...options, mode: "same-origin", redirect: "error", signal: AbortSignal.timeout(90000),
     });
     if (res.status === 401) location.replace("/login");
