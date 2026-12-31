@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
@@ -35,7 +34,10 @@ func serveInventory(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/1.0/networks" && q.Get("target") == "node-b" {
 		data = `[{"name":"eth9","type":"physical","managed":false}]`
 	}
-	_, _ = fmt.Fprintf(w, `{"type":"sync","status":"Success","status_code":200,"metadata":%s}`, data)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"type": "sync", "status": "Success", "status_code": 200, "metadata": json.RawMessage(data),
+	})
 }
 
 func TestResourceContracts(t *testing.T) {
