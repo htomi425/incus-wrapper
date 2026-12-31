@@ -8,3 +8,5 @@
 !go.sum
 !internal/config/*.go
 !internal/incuspool/*.go
+!internal/auth/*.go
+!cmd/incus-wrapper/*.js

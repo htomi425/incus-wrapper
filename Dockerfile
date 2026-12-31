@@ -10,9 +10,10 @@ FROM golang:alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
+COPY internal/auth/*.go internal/auth/
 COPY internal/config/*.go internal/config/
 COPY internal/incuspool/*.go internal/incuspool/
-COPY cmd/incus-wrapper/*.go cmd/incus-wrapper/*.html cmd/incus-wrapper/
+COPY cmd/incus-wrapper/*.go cmd/incus-wrapper/*.js cmd/incus-wrapper/*.html cmd/incus-wrapper/
 COPY --from=assets /src/cmd/incus-wrapper/app.css cmd/incus-wrapper/
 ARG VERSION=dev
 RUN go version && CGO_ENABLED=0 go build -trimpath -ldflags="-X main.version=${VERSION}" -o /incus-wrapper ./cmd/incus-wrapper

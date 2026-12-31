@@ -4,10 +4,17 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/htomi425/incus-wrapper/internal/auth"
 )
 
 func TestEmbeddedUI(t *testing.T) {
-	h := handler()
+	a, err := auth.New(auth.Options{TTL: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := handler(a)
 	for _, test := range []struct {
 		path     string
 		status   int
@@ -17,6 +24,9 @@ func TestEmbeddedUI(t *testing.T) {
 		{"/assets/app.css", 200, []string{".btn-outline", ".max-w-2xl"}},
 		{"/api/v1/healthz", 200, []string{`"version":"dev"`, `"go":`}},
 		{"/assets/index.html", 404, nil},
+		{"/api/v1/hosts", 401, nil},
+		{"/ws/events", 401, nil},
+		{"/assets/auth.js", 200, []string{"X-CSRF-Token"}},
 	} {
 		t.Run(test.path, func(t *testing.T) {
 			w := httptest.NewRecorder()

@@ -32,7 +32,8 @@ docker run --rm -p 127.0.0.1:8080:8080 incus-wrapper
 ```
 
 Visit http://localhost:8080/ or check /api/v1/healthz. The development
-server listens on all interfaces on port 8080. Authentication is pending.
+server listens on all interfaces on port 8080. Without a users file, the
+placeholder page is public and protected API and WS routes stay locked.
 Keep the listener private. Keep real configuration and keys outside the
 checkout. The [example](config/hosts.example.yaml) is illustrative only.
 
@@ -66,7 +67,7 @@ A missing subscription blocks new mutations. In-flight operations use
 bounded Incus wait requests during outages. Reconnection refreshes
 operations and accessible resource lists. Slow subscribers must subscribe
 again and refresh state. Event payloads omit raw logs, operation metadata
-and credentials. Browser access will require session and origin checks.
+and credentials. The browser event endpoint is not yet exposed.
 
 The hub first requests operation, logging and lifecycle events. Incus
 requires privileged access for logging. Only on HTTP 403 does the hub
@@ -76,3 +77,35 @@ mutations stay blocked until a subscription succeeds.
 If Incus has already discarded a tracked operation (HTTP 404), an
 operation event with `removed: true` and `outcome: "unknown"` clears
 the stale entry. A missing operation does not imply success.
+
+## Sign in
+
+Keep the HTTP listener private behind an HTTPS reverse proxy. Copy the
+[users example](config/users.example.yaml) outside the checkout, restrict
+file permissions to the service user, and replace the placeholder with a
+bcrypt hash. For example, run `htpasswd -nBC 12 example` interactively and
+copy only the part after the colon. Use a password of at most 72 bytes.
+Accepted bcrypt costs are 10 through 14. Set `enabled: true` explicitly.
+
+```sh
+go run ./cmd/incus-wrapper -users /run/secrets/users.yaml -public-origin https://ui.example.org
+```
+
+Use the exact external HTTPS origin without a trailing slash. Open
+`/login` through that origin. Restart to reload users and revoke all
+sessions. Session lifetimes are absolute (default `-session-ttl 8h`).
+Cookies are Secure, HttpOnly and SameSite=Lax. The login page supplies
+a pre-login CSRF token. After login, use the token from
+`GET /api/v1/auth/me` as `X-CSRF-Token` on every mutation, including
+`POST /api/v1/auth/logout`. WebSocket requests require a matching Origin.
+
+Viewers have read access. Operators can manage instances and start
+terminal sessions. Only admins can read audit records and delete instances
+unless `-operator-can-delete` enables operator deletion. Omitting
+`allowed_hosts` permits all hosts. An empty list permits none, including
+for admins. These rules gate future handlers and do not enable operations.
+
+The server limits login attempts to 10 per minute per immediate peer IP,
+with four concurrent password checks. Clients behind a single proxy share
+its quota. Forwarded IP headers are ignored. Sessions and limits are
+process-local. Run one replica.

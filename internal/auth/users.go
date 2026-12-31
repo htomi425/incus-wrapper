@@ -1,0 +1,121 @@
+// Package auth provides local authentication and HTTP access controls.
+package auth
+
+import (
+	"errors"
+	"net/url"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"go.yaml.in/yaml/v4"
+	"golang.org/x/crypto/bcrypt"
+)
+
+type Role string
+
+const (
+	Viewer   Role = "viewer"
+	Operator Role = "operator"
+	Admin    Role = "admin"
+)
+
+type User struct {
+	ID           string   `json:"id" yaml:"id"`
+	Username     string   `json:"username" yaml:"username"`
+	Role         Role     `json:"role" yaml:"role"`
+	AllowedHosts []string `json:"allowed_hosts" yaml:"-"`
+}
+
+// AllowsHost distinguishes an omitted allowlist from an explicit empty list.
+func (u User) AllowsHost(id string) bool {
+	return id != "" && (u.AllowedHosts == nil || slices.Contains(u.AllowedHosts, id))
+}
+
+type account struct {
+	User    `yaml:",inline"`
+	Hash    string    `yaml:"password_hash"`
+	Enabled bool      `yaml:"enabled"`
+	Hosts   yaml.Node `yaml:"allowed_hosts"`
+}
+
+type Options struct {
+	UsersFile         string
+	PublicOrigin      string
+	TTL               time.Duration
+	OperatorCanDelete bool
+}
+
+var invalidUsers = errors.New("invalid users file: check the schema, roles, unique IDs, usernames and bcrypt hashes")
+var bcryptFormat = regexp.MustCompile(`^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$`)
+
+func loadUsers(path string) (map[string]account, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, errors.New("cannot read users file")
+	}
+	var docs []struct {
+		Users []*account `yaml:"users"`
+	}
+	if yaml.Load(data, &docs, yaml.WithAllDocuments(), yaml.WithKnownFields()) != nil || len(docs) != 1 || len(docs[0].Users) == 0 {
+		return nil, invalidUsers
+	}
+	users := make(map[string]account)
+	ids := make(map[string]bool)
+	for _, a := range docs[0].Users {
+		if a == nil || !validName(a.ID) || !validName(a.Username) || ids[a.ID] || users[a.Username].ID != "" {
+			return nil, invalidUsers
+		}
+		if a.Role != Viewer && a.Role != Operator && a.Role != Admin {
+			return nil, invalidUsers
+		}
+		cost, err := bcrypt.Cost([]byte(a.Hash))
+		if err != nil || cost < 10 || cost > 14 || !bcryptFormat.MatchString(a.Hash) {
+			return nil, invalidUsers
+		}
+		if a.Hosts.Kind != 0 {
+			if a.Hosts.Kind != yaml.SequenceNode {
+				return nil, invalidUsers
+			}
+			a.AllowedHosts = []string{}
+			for _, node := range a.Hosts.Content {
+				if node.ShortTag() != "!!str" || !validName(node.Value) {
+					return nil, invalidUsers
+				}
+				a.AllowedHosts = append(a.AllowedHosts, node.Value)
+			}
+		}
+		ids[a.ID] = true
+		users[a.Username] = *a
+	}
+	return users, nil
+}
+
+func validName(s string) bool { return s != "" && strings.TrimSpace(s) == s }
+
+func New(opts Options) (*Service, error) {
+	if opts.TTL < time.Second {
+		return nil, errors.New("session TTL must be at least one second")
+	}
+	s := &Service{opts: opts, store: newMemory(), now: time.Now, attempts: make(map[string]window), checks: make(chan struct{}, 4)}
+	if opts.UsersFile == "" {
+		return s, nil
+	}
+	u, err := url.Parse(opts.PublicOrigin)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || opts.PublicOrigin != "https://"+u.Host {
+		return nil, errors.New("public origin must be an HTTPS origin without a path")
+	}
+	s.users, err = loadUsers(opts.UsersFile)
+	if err != nil {
+		return nil, err
+	}
+	// Use a real hash for the unknown-user path to avoid a fast negative response.
+	for _, a := range s.users {
+		s.dummy = a.Hash
+		break
+	}
+	return s, nil
+}
+func (s *Service) Configured() bool { return len(s.users) > 0 }
