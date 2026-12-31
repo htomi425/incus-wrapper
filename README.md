@@ -68,7 +68,9 @@ A missing subscription blocks new mutations. In-flight operations use
 bounded Incus wait requests during outages. Reconnection refreshes
 operations and accessible resource lists. Slow subscribers must subscribe
 again and refresh state. Event payloads omit raw logs, operation metadata
-and credentials. The browser event endpoint is not yet exposed.
+and credentials. Forward WebSocket upgrades for `GET /ws/events` through
+the reverse proxy. Authenticated browsers receive project-scoped change
+notifications and fetch fresh data over HTTP.
 
 The hub first requests operation, logging and lifecycle events. Incus
 requires privileged access for logging. Only on HTTP 403 does the hub
@@ -181,3 +183,23 @@ for control. Request a fresh ticket to reconnect.
 `-ws-idle-timeout` defaults to 30m of inactivity from the browser.
 Access is checked every 30 seconds while connected. Audit entries pair
 session start and end by request ID and omit terminal contents and tokens.
+
+### Host and instance views
+
+Sign in and open `/` to see permitted standalone servers and clusters.
+Health and active operation counts use each host's default project. Host
+probes run concurrently with a shared five-second deadline. An offline
+host or a rejected certificate affects only that host's row.
+
+The Instances and Operations links open project-scoped views. The local
+account's host allowlist and the projects visible to that host's Incus
+credential determine access. Use restricted credentials to limit projects.
+The instance summary shows CPU and memory limits and a device count.
+Raw configuration, operation metadata and upstream error text stay off
+the page.
+
+The operations page refreshes on Event Hub notifications and every five
+seconds as a fallback. The log shows event types and times. A cancellation
+requires an operator or admin, a writable host, project membership of the
+operation and a current cancelable status. The server records intent and
+outcome in the audit log.

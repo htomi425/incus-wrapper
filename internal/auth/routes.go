@@ -65,6 +65,9 @@ func (s *Service) routes(next http.Handler) http.Handler {
 		})
 	}
 	grant("GET /{$}", Viewer)
+	grant("GET /hosts/{host}/instances", Viewer)
+	grant("GET /hosts/{host}/instances/{name}", Viewer)
+	grant("GET /hosts/{host}/operations", Viewer)
 	grant("GET /api/v1/hosts", Viewer)
 	for _, resource := range []string{"instances", "images", "profiles", "networks", "storage-pools", "projects", "operations"} {
 		grant("GET /api/v1/hosts/{host}/"+resource, Viewer)

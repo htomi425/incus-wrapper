@@ -1,3 +1,50 @@
 @import "tailwindcss" source(none);
 @source "./cmd/incus-wrapper/*.html";
 @plugin "daisyui";
+
+.console {
+  --accent: #6d28d9;
+  --rule: #dce0ea;
+  background: #fafbfe;
+  color: #101735;
+  min-height: 100vh;
+  font-family: Inter, system-ui, sans-serif;
+}
+.console .wrap { width: min(91%, 1220px); margin-inline: auto; }
+.console header { background: white; border-bottom: 1px solid var(--rule); }
+.console a, .console button { color: var(--accent); font-weight: 600; }
+.console a:hover { text-decoration: underline; }
+.console .brand { display:flex; align-items:center; gap:.5rem; color:inherit; font-size:1.45rem; font-weight:800; letter-spacing:-.04em; }
+.brand svg { color:var(--accent); }
+.console .tablink, .section { padding: 1.2rem .5rem; border-bottom: 3px solid transparent; }
+.console .tablink, .console [aria-current] { border-color:var(--accent); color:inherit; }
+.console h1, .console h2 { font-size:clamp(1.8rem,3vw,2.45rem); font-weight:750; letter-spacing:-.035em; overflow-wrap:anywhere; }
+.console h2 { font-size:1.55rem; }
+.console main svg { width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; flex:none; }
+.console .bar { display:flex; align-items:center; flex-wrap:wrap; gap:.9rem; margin-bottom:1.25rem; }
+.bar > :first-child { margin-right:auto; }
+.panel { background:white; border:1px solid var(--rule); border-radius:12px; box-shadow:0 1px 2px #10173506; }
+.metric { display:flex; gap:1rem; align-items:center; padding:.5rem 2vw; color:#515977; font-size:.94rem; }
+.metric + .metric { border-left:1px solid var(--rule); }
+.metric strong { display:block; font-size:2rem; color:#101735; line-height:1.25; }
+.console .metric svg { color:var(--accent); background:#f4edff; padding:.8rem; width:3.4rem; height:3.4rem; border-radius:10px; }
+.console .table { white-space:nowrap; font-size:.925rem; }
+.console th, .console td { padding:1.05rem 1.25rem; }
+.console th { background:#f7f8fc; color:#343b58; font-size:.85rem; }
+.console tr { border-color:var(--rule); }
+.console tbody tr:hover { background:#faf9ff; }
+.console code, .console dt { display:block; color:#5b637c; font-size:.815rem; margin-top:.2rem; }
+.console dd { font-weight:600; overflow-wrap:anywhere; }
+.dot { display:inline-block; background:#94a3b8; width:.7rem; height:.7rem; border-radius:50%; margin-right:.6rem; }
+.dot:is([data-state=Online],[data-state=Running]) { background:#16a34a; }
+.dot:is([data-state=Offline],[data-state=Error]) { background:#dc3545; }
+.dot[data-state^=Access] { background:#e4920b; }
+@media(max-width:767px){
+  .metric { font-size:.8rem; gap:.6rem; padding:.7rem; }
+  .metric strong { font-size:1.4rem; }
+  .console .metric svg { width:2rem; height:2rem; padding:.3rem; }
+  .metric:nth-child(3) { border:0; }
+  .console .bar .input { width:100%; }
+  .console .wrap { gap:.75rem; }
+  .console #logout { margin-left:auto; }
+}

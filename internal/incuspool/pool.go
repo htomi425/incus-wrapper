@@ -328,3 +328,12 @@ func (p *Pool) Hosts() []HostInfo {
 	}
 	return out
 }
+
+// Client returns a request-scoped view. The pool retains the connection.
+func (p *Pool) Client(ctx context.Context, id string) (incus.InstanceServer, error) {
+	server, _, err := p.get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return clientContext(server, ctx)
+}
