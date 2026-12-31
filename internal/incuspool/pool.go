@@ -1,0 +1,225 @@
+// Package incuspool owns one official Incus client per validated host.
+package incuspool
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
+	"errors"
+	"maps"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/htomi425/incus-wrapper/internal/config"
+	incus "github.com/lxc/incus/v7/client"
+	"github.com/lxc/incus/v7/shared/api"
+)
+
+// Error is safe to expose without the upstream message or transport details.
+type Error struct {
+	Status         int    `json:"-"`
+	Code           string `json:"code"`
+	Message        string `json:"message"`
+	UpstreamStatus int    `json:"upstream_status"`
+}
+
+func (e *Error) Error() string { return e.Message }
+
+func Normalize(err error) error {
+	if err == nil {
+		return nil
+	}
+	var known *Error
+	if errors.As(err, &known) {
+		return known
+	}
+	status, ok := api.StatusErrorMatch(err)
+	if !ok {
+		return &Error{502, "incus_unreachable", "Incus request failed", 0}
+	}
+	switch status {
+	case 403:
+		return &Error{403, "incus_forbidden", "Incus denied access", status}
+	case 412:
+		return &Error{412, "etag_mismatch", "Resource has changed", status}
+	case 400, 401, 404, 409, 429:
+		return &Error{status, "incus_error", http.StatusText(status), status}
+	default:
+		return &Error{502, "incus_error", "Incus request failed", status}
+	}
+}
+
+type Pool struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	hosts  map[string]*entry
+	opts   config.Options
+}
+
+type entry struct {
+	mu         sync.Mutex
+	host       config.Host
+	server     incus.InstanceServer
+	extensions []string
+}
+
+func New(hosts []config.Host, opts config.Options) *Pool {
+	ctx, cancel := context.WithCancel(context.Background())
+	p := &Pool{ctx: ctx, cancel: cancel, hosts: make(map[string]*entry), opts: opts}
+	for _, h := range hosts {
+		h.Tags = slices.Clone(h.Tags)
+		p.hosts[h.ID] = &entry{host: h}
+	}
+	return p
+}
+
+func (p *Pool) Close() {
+	p.cancel()
+	for _, e := range p.hosts {
+		e.mu.Lock()
+		if e.server != nil {
+			e.server.Disconnect()
+			e.server = nil
+		}
+		e.mu.Unlock()
+	}
+}
+
+// Get retries failed initialization and isolates project selection per caller.
+// The pool owns Disconnect. Callers must not disconnect the returned view.
+func (p *Pool) Get(id string) (incus.InstanceServer, []string, error) {
+	e := p.hosts[id]
+	if e == nil {
+		return nil, nil, &Error{404, "unknown_host", "Unknown host", 0}
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := p.ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	if e.server == nil {
+		server, extensions, err := p.connect(e.host)
+		if err != nil {
+			return nil, nil, Normalize(err)
+		}
+		e.server, e.extensions = server, extensions
+	}
+	return e.server.UseProject(e.host.DefaultProject), slices.Clone(e.extensions), nil
+}
+
+func (p *Pool) connect(h config.Host) (incus.InstanceServer, []string, error) {
+	client := &http.Client{Timeout: 15 * time.Second}
+	args := &incus.ConnectionArgs{HTTPClient: client, SkipGetServer: true, MaxResponseSize: 16 << 20}
+	var server incus.InstanceServer
+	var err error
+	switch h.Transport {
+	case "unix":
+		server, err = incus.ConnectIncusUnixWithContext(p.ctx, h.UnixSocket, args)
+	case "tls":
+		if h.TLS == nil || (h.TLS.CAFile == "") == (h.TLS.ServerFingerprint == "") {
+			return nil, nil, errors.New("invalid TLS trust settings")
+		}
+		args.TLSClientCert, args.TLSClientKey, args.TLSCA, err = h.TLS.ReadCredentials(p.opts)
+		if err != nil {
+			return nil, nil, &Error{502, "incus_credentials", err.Error(), 0}
+		}
+		if h.TLS.ServerFingerprint != "" {
+			// Replace CA verification with an exact leaf pin during the handshake.
+			args.InsecureSkipVerify = true
+		}
+		server, err = incus.ConnectIncusWithContext(p.ctx, strings.TrimSuffix(h.Endpoint, "/"), args)
+	default:
+		return nil, nil, errors.New("invalid transport")
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	// Keep credentials scoped to this registry entry.
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	transport, ok := client.Transport.(*http.Transport)
+	if !ok || (h.Transport == "tls" && transport.TLSClientConfig == nil) {
+		server.Disconnect()
+		return nil, nil, errors.New("invalid Incus transport")
+	}
+	transport.Proxy = nil
+	if transport.TLSClientConfig != nil {
+		transport.TLSClientConfig.MinVersion = tls.VersionTLS13
+		if args.InsecureSkipVerify {
+			transport.TLSClientConfig.VerifyConnection = verifyPin(h.TLS.ServerFingerprint)
+		}
+	}
+
+	// GET / advertises API versions. Extensions are on GET /1.0.
+	root, _, err := server.RawQuery(http.MethodGet, "/", nil, "")
+	if err == nil {
+		var versions []string
+		versions, err = root.MetadataAsStringSlice()
+		if err == nil && !slices.Contains(versions, "/1.0") {
+			err = errors.New("missing Incus API v1")
+		}
+	}
+	if err != nil {
+		server.Disconnect()
+		return nil, nil, err
+	}
+	info, _, err := server.GetServer()
+	if err != nil {
+		server.Disconnect()
+		return nil, nil, err
+	}
+	if info.Auth == "untrusted" {
+		server.Disconnect()
+		return nil, nil, api.StatusErrorf(http.StatusForbidden, "untrusted client")
+	}
+	return server, info.APIExtensions, nil
+}
+
+func verifyPin(pin string) func(tls.ConnectionState) error {
+	return func(cs tls.ConnectionState) error {
+		if len(cs.PeerCertificates) > 0 {
+			sum := sha256.Sum256(cs.PeerCertificates[0].Raw)
+			if strings.EqualFold(hex.EncodeToString(sum[:]), pin) {
+				return nil
+			}
+		}
+		return errors.New("server certificate fingerprint mismatch")
+	}
+}
+
+// HostInfo is the public subset of registry configuration. Reading it never
+// dials a host or exposes endpoints, sockets or credential paths.
+type HostInfo struct {
+	ID             string   `json:"id"`
+	DisplayName    string   `json:"display_name"`
+	Mode           string   `json:"mode"`
+	DefaultProject string   `json:"default_project"`
+	ReadOnly       bool     `json:"read_only"`
+	Tags           []string `json:"tags"`
+}
+
+func (p *Pool) Host(id string) (HostInfo, bool) {
+	e, ok := p.hosts[id]
+	if !ok {
+		return HostInfo{}, false
+	}
+	h := e.host
+	project := h.DefaultProject
+	if project == "" {
+		project = api.ProjectDefaultName
+	}
+	return HostInfo{ID: id, DisplayName: h.DisplayName, Mode: h.Mode, DefaultProject: project, ReadOnly: h.ReadOnly, Tags: slices.Clone(h.Tags)}, true
+}
+
+// Hosts returns snapshots in ID order. HTTP callers must filter by user.
+func (p *Pool) Hosts() []HostInfo {
+	out := make([]HostInfo, 0, len(p.hosts))
+	for _, id := range slices.Sorted(maps.Keys(p.hosts)) {
+		h, _ := p.Host(id)
+		out = append(out, h)
+	}
+	return out
+}
