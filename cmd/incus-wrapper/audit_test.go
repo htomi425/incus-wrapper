@@ -80,3 +80,20 @@ func TestAuditPageLinks(t *testing.T) {
 		t.Error("incorrect last page")
 	}
 }
+
+func TestGlobalAuditVisibility(t *testing.T) {
+	for _, scope := range []string{"", "allowed_hosts: [alpha],", "allowed_hosts: [],"} {
+		c, _ := loginWithScope(t, "admin", scope)
+		if err := c.logger.Write(audit.Record{HostID: audit.Omitted, Action: "global-event"}); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{"/audit", "/api/v1/audit"} {
+			body := c.request("GET", path, "", 200)
+			for _, action := range []string{"auth.login", "global-event"} {
+				if strings.Contains(body, action) != (scope == "") {
+					t.Errorf("unexpected %s visibility for %q on %s", action, scope, path)
+				}
+			}
+		}
+	}
+}

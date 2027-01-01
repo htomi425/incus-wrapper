@@ -66,7 +66,7 @@ func TestRecentTail(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	page, err := l.ReadPage(t.Context(), func(string) bool { return false }, Filter{Actor: "0"}, 1)
+	page, err := l.ReadPage(t.Context(), func(string) bool { return true }, Filter{Actor: "0"}, 1)
 	if err != nil || !page.Recent || len(page.Records) > 0 {
 		t.Error("expected oldest event to expire")
 	}
@@ -85,7 +85,7 @@ func TestConcurrentQuery(t *testing.T) {
 		}
 	}()
 	for range 10 {
-		if _, err := l.ReadPage(t.Context(), func(string) bool { return false }, Filter{}, 1); err != nil {
+		if _, err := l.ReadPage(t.Context(), func(string) bool { return true }, Filter{}, 1); err != nil {
 			t.Error(err)
 		}
 	}
@@ -118,5 +118,23 @@ func TestOversizedEvents(t *testing.T) {
 		if !page.Recent && (len(page.Records) != 2 || page.Records[1].Target != large) {
 			t.Error("legacy record unavailable")
 		}
+	}
+}
+
+func TestBlankOldestRecord(t *testing.T) {
+	f, err := Open(filepath.Join(t.TempDir(), "events.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := f.WriteString("\n"); err != nil {
+		t.Fatal(err)
+	}
+	l := NewFile(f)
+	if err := l.Write(Record{Action: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.ReadPage(t.Context(), func(string) bool { return true }, Filter{}, 1); err == nil {
+		t.Fatal("blank oldest line ignored")
 	}
 }

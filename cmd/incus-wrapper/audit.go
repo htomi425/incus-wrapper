@@ -78,7 +78,7 @@ func (d *dashboard) auditLog(w http.ResponseWriter, r *http.Request) {
 	if ok {
 		allows := func(host string) bool {
 			// Only an unrestricted admin can see a record whose host is unknown.
-			if host == audit.Omitted {
+			if host == "" || host == audit.Omitted {
 				return user.AllowedHosts == nil
 			}
 			return user.AllowsHost(host)

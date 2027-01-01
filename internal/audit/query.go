@@ -94,7 +94,7 @@ func (l *Logger) ReadPage(ctx context.Context, allowsHost func(string) bool, f F
 		if r.Timestamp.IsZero() || r.Action == "" {
 			return false, errors.New("invalid audit record")
 		}
-		if (r.HostID != "" && !allowsHost(r.HostID)) || !f.matches(r) {
+		if !allowsHost(r.HostID) || !f.matches(r) {
 			return false, nil
 		}
 		if skip > 0 {
@@ -140,7 +140,9 @@ func reverseLines(ctx context.Context, src io.ReaderAt, end int64, visit func([]
 	if last[0] != '\n' || end == 1 {
 		return errors.New("invalid audit line")
 	}
-	scanner := bufio.NewScanner(&backwards{src, end - 1})
+	// Move the final delimiter to the end of the reversed stream. This
+	// preserves even a blank oldest line as a token for JSON validation.
+	scanner := bufio.NewScanner(io.MultiReader(&backwards{src, end - 1}, bytes.NewReader([]byte{'\n'})))
 	// Older private logs predate the writer's field limits. Allow any line
 	// within this snapshot, growing the buffer only as needed.
 	scanner.Buffer(make([]byte, blockSize), int(min(end, int64(math.MaxInt))))

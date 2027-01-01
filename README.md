@@ -165,7 +165,7 @@ must be readable and writable by the service and end at a line boundary.
 
 Admins can open `/audit` or query `GET /api/v1/audit`. Viewers and operators
 receive 403. Host permissions apply before pagination. Events without a
-host, such as sign-ins, are visible to administrators across the service.
+host, such as sign-ins, are visible only to admins without a host allowlist.
 
 Combine exact matches for `host` (or `host_id`), `actor` (user ID), `action`,
 `risk` and `result`. Use UTC dates in YYYY-MM-DD format for `from` (inclusive)
