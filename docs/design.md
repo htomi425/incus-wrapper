@@ -356,3 +356,60 @@ Each task is sized for one small PR in dependency order. All GitHub Actions must
 - [Linux Containers Forum #19522 — How to install and setup the Incus Web UI](https://discuss.linuxcontainers.org/t/how-to-install-and-setup-the-incus-web-ui/19522)
 - [Linux Containers Forum #25103 — Debian 13 Incus web UI](https://discuss.linuxcontainers.org/t/debian-13-incus-web-ui-best-install-option/25103)
 - [Linux Containers Forum #27453 — Incus 7.0.2 LTS](https://discuss.linuxcontainers.org/t/incus-7-0-2-lts-has-been-released/27453)
+
+## 11. Next-Phase Topics (recorded 2027-01-01)
+
+Owner context: the home server currently runs Proxmox; migration to Incus is
+under consideration and IncusOS is trial-running in a Proxmox VM.
+`incus-wrapper` is the operations GUI for that setup. Reference UIs for future
+work: the Proxmox web UI (operation model and information density; its biggest
+drawback is no smartphone support), `incus-ui-canonical` (LXD-UI-derived;
+screen structure, but feature coverage lags Incus itself), and the in-development
+`hyecompany/incus-ui` (direction only; not yet usable).
+
+### Smartphone support: severity assessment
+
+Ideal end state (owner): everything usable from both PC and smartphone.
+Assessment: this does **not** require reworking the architecture. The BFF,
+guard/audit, event hub, and WebSocket proxy are presentation-independent, and
+the server-rendered Tailwind/daisyUI stack is responsive by construction.
+The impact is concentrated in the presentation layer:
+
+- Dense tables (instance/resource/audit lists) need a small-screen form
+  (card layout or column prioritization), not horizontal scrolling.
+- The create wizard and guard confirmation modals must stay completable
+  one-handed; typed `<host>/<name>` confirmation needs a mobile-friendly form.
+- The xterm.js terminal/console is the hardest part: touch input, software
+  keyboard, and small viewport sizing need dedicated treatment.
+- Navigation must collapse (drawer/bottom bar) without hiding destructive-action
+  context.
+
+Therefore: PC-first completion of the MVP is acceptable, provided basic
+responsive hygiene (viewport, no horizontal overflow, tap-target sizing) is
+not regressed. Full smartphone support is a next-phase task, sequenced after
+the MVP is usable on PC. It must not be treated as optional polish to drop:
+smartphone non-support is the owner's stated biggest drawback of Proxmox.
+
+Caveats from the design review of this assessment (2027-01-01):
+
+- "Concentrated in the presentation layer" is slightly optimistic for the
+  terminal. Mobile OSes suspend/discard background tabs, and the current
+  reconnect-equals-new-session model means checking another screen while a
+  command runs is effectively unusable on a phone. The next phase may need
+  backend session retention/re-attach (or in-app screen switching), plus
+  `visualViewport` tracking with debounced resize, an auxiliary key bar
+  (Ctrl/Alt/Esc/Tab/arrows), and font-size/column handling. The create
+  wizard likewise needs image selection from the images list API instead of
+  hand-typed 64-char fingerprints, and `autocapitalize`/`autocorrect`/
+  `spellcheck` off on identifier fields.
+- MVP hygiene floor, concretely: at 390px width, no horizontal scrolling
+  outside table frames; destructive-action buttons keep generous tap size
+  and spacing (e.g. snapshot Restore/Delete must not be adjacent `btn-sm`
+  targets); guard modal subject and input stay simultaneously visible with
+  the software keyboard open.
+
+### Other next-phase topics
+
+- Screen/UX improvements referencing the three UIs above.
+- Incus feature-coverage inventory: list Incus API capabilities the GUI does
+  not yet expose (projects, clustering, VM specifics) and prioritize.
