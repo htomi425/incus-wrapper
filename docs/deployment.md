@@ -50,7 +50,7 @@ and [authorization](https://linuxcontainers.org/incus/docs/main/authorization/).
 1. On the wrapper host, in a private shell with tracing disabled, generate
    a fresh client key per deployment. Keep the working directory private.
 
-   ```sh
+   ```bash
    umask 077
    work=$(mktemp -d)
    openssl req -new -x509 -newkey rsa:3072 -nodes -days 90 \
@@ -66,7 +66,7 @@ and [authorization](https://linuxcontainers.org/incus/docs/main/authorization/).
    that public certificate on the intended Incus host, use a local admin
    account. Check the project exists before enrolling. Stop on any error.
 
-   ```sh
+   ```bash
    incus project show local:lab
    incus config trust add-certificate local: client.crt \
      --name incus-wrapper-lab --restricted --projects lab
@@ -119,7 +119,7 @@ Use a dedicated system account without supplementary groups. On a fresh
 host run these commands from the checkout in the wrapper shell. Build as
 an unprivileged user with current Go and Node LTS.
 
-```sh
+```bash
 npm ci --ignore-scripts
 npm run build
 CGO_ENABLED=0 go build -trimpath -ldflags="-X main.version=$(git rev-parse HEAD)" \
@@ -151,7 +151,7 @@ Use an exclusive bridge, with no other workloads attached. The local proxy
 connects to the loopback publication. Verify the translated peer address in
 your network before trusting the bridge gateway.
 
-```sh
+```bash
 docker build --build-arg VERSION="$(git rev-parse HEAD)" -t incus-wrapper:local .
 sudo install -d -o 65532 -g 65532 -m 0700 /etc/incus-wrapper /var/log/incus-wrapper
 sudo install -o 65532 -g 65532 -m 0400 \
@@ -192,7 +192,7 @@ origin checks or loosen key permissions to work around deployment issues.
   Incus admin shell, compare the saved full client fingerprint with the
   trust entry's name and project. Remove **only** that entry.
 
-  ```sh
+  ```bash
   incus config trust show "local:$client_fp"
   # After manually confirming the old identity:
   [[ "$client_fp" =~ ^[0-9a-f]{64}$ ]] && incus config trust remove "local:$client_fp"
