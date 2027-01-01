@@ -4,8 +4,10 @@ A human-friendly web GUI for [Incus](https://linuxcontainers.org/incus/),
 wrapping the Incus API so everyday container/VM operations do not require
 the CLI.
 
-Status: initial server skeleton. See [design brief](docs/design-brief.md)
-and [implementation plan](docs/design.md).
+See the [design brief](docs/design-brief.md) and [implementation plan](docs/design.md).
+
+- [Deploy with systemd or Docker and manage restricted client certificates](docs/deployment.md)
+- [Run the manual contract and E2E checks on a disposable Incus VM](docs/real-incus-e2e.md)
 
 Workflow: Gemini designs, ChatGPT (Codex) implements, and Mugi supervises
 (review against official Incus docs, PR/test/CI verification). Merges happen
