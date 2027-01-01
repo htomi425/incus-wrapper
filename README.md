@@ -173,6 +173,9 @@ and `until` (exclusive). Pages start at 1 and show up to 50 matching records
 in reverse append order. Each request reads a fresh snapshot, so new writes
 can move page boundaries. The API returns `data.records`, `data.page`,
 `data.has_more` and `data.recent_only`.
+To bound new records, individual fields over 16 KiB are stored as
+`[oversized value omitted]`. Events with an omitted host ID are visible only
+to admins without a host allowlist.
 
 With stdout, the viewer retains at most 500 recent events or 8 MiB in memory
 since startup. With `-audit-log`, it reads the open file, including previous

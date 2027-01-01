@@ -25,6 +25,7 @@ func TestAuditFilters(t *testing.T) {
 	for _, r := range []audit.Record{
 		{HostID: "alpha", Actor: "ops", Action: "instance.delete", Risk: "critical", Result: "denied", RequestID: "event-one", Target: "<script>alert(1)</script>"},
 		{HostID: "beta", Actor: "other", Action: "instance.start", Risk: "medium", Result: "accepted", RequestID: "event-two"},
+		{HostID: strings.Repeat("a", 20000), Action: "instance.delete", RequestID: "private-marker"},
 		{HostID: "hidden", Actor: "ops", Action: "instance.delete", Risk: "critical", Result: "denied", RequestID: "private-marker"},
 	} {
 		if err := c.logger.Write(r); err != nil {
@@ -34,6 +35,7 @@ func TestAuditFilters(t *testing.T) {
 	if !strings.Contains(c.request("GET", "/", "", 200), `href="/audit"`) {
 		t.Error("missing admin navigation")
 	}
+	c.request("GET", "/api/v1/audit", "", 200)
 	for _, q := range []string{"host=alpha", "actor=ops", "action=instance.delete", "risk=critical", "result=denied", "host_id=alpha&actor=ops&action=instance.delete&risk=critical&result=denied&from=2000-01-01&until=2100-01-01"} {
 		page := c.request("GET", "/audit?"+q, "", 200)
 		if !strings.Contains(page, "event-one") || strings.Contains(page, "event-two") || strings.Contains(page, "<script>alert") || !strings.Contains(page, "</html>") {

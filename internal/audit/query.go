@@ -7,16 +7,17 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"slices"
 	"time"
 )
 
 const (
-	PageSize  = 50
-	MaxPage   = 1000000
-	maxRecent = 500
-	maxBytes  = 8 << 20
-	blockSize = 64 << 10
+	PageSize       = 50
+	MaxPage        = 1000000
+	maxRecent      = 500
+	maxRecentBytes = 8 << 20
+	blockSize      = 64 << 10
 )
 
 type Filter struct {
@@ -45,7 +46,7 @@ type Page struct {
 func (l *Logger) remember(line []byte) {
 	l.recent = append(l.recent, line)
 	l.recentBytes += len(line)
-	for len(l.recent) > maxRecent || l.recentBytes > maxBytes {
+	for len(l.recent) > maxRecent || l.recentBytes > maxRecentBytes {
 		l.recentBytes -= len(l.recent[0])
 		l.recent[0] = nil
 		l.recent = l.recent[1:]
@@ -75,7 +76,7 @@ func (l *Logger) snapshot() (io.ReaderAt, int64, error) {
 	return l.file, info.Size(), nil
 }
 
-func (l *Logger) Query(ctx context.Context, allowsHost func(string) bool, f Filter, number int) (Page, error) {
+func (l *Logger) ReadPage(ctx context.Context, allowsHost func(string) bool, f Filter, number int) (Page, error) {
 	page := Page{Records: []Record{}, Number: number, Recent: l.file == nil}
 	if number < 1 || number > MaxPage {
 		return page, errors.New("invalid page")
@@ -140,7 +141,9 @@ func reverseLines(ctx context.Context, src io.ReaderAt, end int64, visit func([]
 		return errors.New("invalid audit line")
 	}
 	scanner := bufio.NewScanner(&backwards{src, end - 1})
-	scanner.Buffer(make([]byte, blockSize), maxBytes)
+	// Older private logs predate the writer's field limits. Allow any line
+	// within this snapshot, growing the buffer only as needed.
+	scanner.Buffer(make([]byte, blockSize), int(min(end, int64(math.MaxInt))))
 	for scanner.Scan() {
 		if err := ctx.Err(); err != nil {
 			return err

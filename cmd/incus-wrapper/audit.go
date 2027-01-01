@@ -76,7 +76,14 @@ func (d *dashboard) auditLog(w http.ResponseWriter, r *http.Request) {
 	a, ok := auditParams(r.URL.RawQuery)
 	status, code, message := 400, "invalid_audit_filter", "Check the filters and date range."
 	if ok {
-		page, err := d.logger.Query(r.Context(), user.AllowsHost, a.Filter, a.Number)
+		allows := func(host string) bool {
+			// Only an unrestricted admin can see a record whose host is unknown.
+			if host == audit.Omitted {
+				return user.AllowedHosts == nil
+			}
+			return user.AllowsHost(host)
+		}
+		page, err := d.logger.ReadPage(r.Context(), allows, a.Filter, a.Number)
 		if err == nil {
 			if r.URL.Path == "/api/v1/audit" {
 				writeData(w, page)
