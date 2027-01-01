@@ -156,6 +156,7 @@ type uiClient struct {
 	cookie *http.Cookie
 	csrf   string
 	audit  bytes.Buffer
+	logger *audit.Logger
 }
 
 func (c *uiClient) request(method, path, body string, want int) string {
@@ -197,6 +198,11 @@ func (c *uiClient) request(method, path, body string, want int) string {
 
 func loginUI(t *testing.T, role string) (*uiClient, *mockHost) {
 	t.Helper()
+	return loginWithScope(t, role, "allowed_hosts: [alpha, beta, cluster, offline, revoked],")
+}
+
+func loginWithScope(t *testing.T, role, scope string) (*uiClient, *mockHost) {
+	t.Helper()
 	m := &mockHost{notify: make(chan struct{}), created: make(chan api.InstancesPost, 1), saved: make(chan api.InstanceSnapshotsPost, 1)}
 	m.progress.Store(31)
 	socket := mockSocket(t, m.serve)
@@ -227,7 +233,7 @@ func loginUI(t *testing.T, role string) (*uiClient, *mockHost) {
 		t.Fatal(err)
 	}
 	file := filepath.Join(t.TempDir(), "users.yaml")
-	users := fmt.Sprintf("users:\n  - {id: alice, username: alice, role: %s, allowed_hosts: [alpha, beta, cluster, offline, revoked], enabled: true, password_hash: '%s'}\n", role, hash)
+	users := fmt.Sprintf("users:\n  - {id: alice, username: alice, role: %s, %s enabled: true, password_hash: '%s'}\n", role, scope, hash)
 	if err := os.WriteFile(file, []byte(users), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -237,6 +243,7 @@ func loginUI(t *testing.T, role string) (*uiClient, *mockHost) {
 	}
 	c := &uiClient{t: t}
 	logger := audit.New(&c.audit)
+	c.logger = logger
 	c.h = handler(access, pool, logger, time.Minute, terminal.New(pool, access, logger, terminal.Limits{Idle: time.Minute, PerUser: 1}))
 	c.request("GET", "/login", "", 200)
 	c.request("POST", "/api/v1/auth/login", fmt.Sprintf(`{"username":"alice","password":%q}`, pass), 200)

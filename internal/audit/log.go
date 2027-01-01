@@ -37,12 +37,18 @@ type Record struct {
 }
 
 type Logger struct {
-	mu     sync.Mutex
-	out    io.Writer
-	failed error
+	mu          sync.Mutex
+	out         io.Writer
+	failed      error
+	file        *os.File
+	recent      [][]byte
+	recentBytes int
 }
 
 func New(out io.Writer) *Logger { return &Logger{out: out} }
+
+// NewFile enables queries against the private descriptor returned by Open.
+func NewFile(f *os.File) *Logger { return &Logger{out: f, file: f} }
 
 func Open(path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
@@ -64,6 +70,25 @@ func Open(path string) (*os.File, error) {
 	return f, nil
 }
 
+const (
+	maxFieldBytes = 16 << 10
+	Omitted       = "[oversized value omitted]"
+)
+
+// Several fields originate in request paths. Limit them before JSON escaping
+// can expand the same input multiple times across host, project and target.
+// Replace the entire value so a partial ID cannot be mistaken for another ID.
+func (r *Record) boundFields() {
+	for _, field := range []*string{
+		&r.RequestID, &r.Actor, &r.Role, &r.ClientIP, &r.HostID, &r.Project, &r.Action,
+		&r.Target, &r.Risk, &r.OperationID, &r.Result, &r.Error,
+	} {
+		if len(*field) > maxFieldBytes {
+			*field = Omitted
+		}
+	}
+}
+
 func (l *Logger) Write(record Record) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -72,6 +97,7 @@ func (l *Logger) Write(record Record) error {
 		return l.failed
 	}
 	record.Timestamp = time.Now().UTC()
+	record.boundFields()
 	data, err := json.Marshal(record)
 	if err != nil {
 		return err
@@ -80,6 +106,9 @@ func (l *Logger) Write(record Record) error {
 	n, err := l.out.Write(data)
 	if err == nil && n != len(data) {
 		err = io.ErrShortWrite
+	}
+	if err == nil && l.file == nil {
+		l.remember(data)
 	}
 	l.failed = err
 	return err

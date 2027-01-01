@@ -81,6 +81,7 @@ func (s *Service) routes(next http.Handler) http.Handler {
 	}
 	grant("GET /api/v1/hosts/{host}/instances/{name}", Viewer)
 	grant("GET /api/v1/hosts/{host}/instances/{name}/snapshots", Viewer)
+	grant("GET /audit", Admin)
 	grant("GET /api/v1/audit", Admin)
 	grant("GET /ws/events", Viewer)
 	grant("GET /ws/sessions/{id}", Operator)

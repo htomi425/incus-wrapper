@@ -161,6 +161,27 @@ After a failed audit write the logger refuses further writes, which blocks
 guarded changes. Repair or rotate the output before restarting. A log file
 must be readable and writable by the service and end at a line boundary.
 
+### Audit log viewer
+
+Admins can open `/audit` or query `GET /api/v1/audit`. Viewers and operators
+receive 403. Host permissions apply before pagination. Events without a
+host, such as sign-ins, are visible only to admins without a host allowlist.
+
+Combine exact matches for `host` (or `host_id`), `actor` (user ID), `action`,
+`risk` and `result`. Use UTC dates in YYYY-MM-DD format for `from` (inclusive)
+and `until` (exclusive). Pages start at 1 and show up to 50 matching records
+in reverse append order. Each request reads a fresh snapshot, so new writes
+can move page boundaries. The API returns `data.records`, `data.page`,
+`data.has_more` and `data.recent_only`.
+To bound new records, individual fields over 16 KiB are stored as
+`[oversized value omitted]`. Events with an omitted host ID are visible only
+to admins without a host allowlist.
+
+With stdout, the viewer retains at most 500 recent events or 8 MiB in memory
+since startup. With `-audit-log`, it reads the open file, including previous
+runs. Rotated files are outside the viewer. A damaged record encountered
+during a search causes a 503 so the results cannot silently omit it.
+
 ### Exec and serial console
 
 Operators and admins can POST JSON `{"type":"exec"}` or `{"type":"console"}`

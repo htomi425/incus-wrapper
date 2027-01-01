@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{if .Instance.Name}}{{.Instance.Name}}{{else if .Host}}{{.Host}}{{else}}Hosts{{end}} · Incus</title>
+<title>{{if eq .Screen "audit"}}Audit log{{else if .Instance.Name}}{{.Instance.Name}}{{else if .Host}}{{.Host}}{{else}}Hosts{{end}} · Incus</title>
 <link rel="stylesheet" href="/assets/app.css">
 <script defer src="/assets/auth.js"></script>
 <script defer src="/assets/dashboard.js"></script>
@@ -27,7 +27,8 @@
 </svg>
 <header><nav class="wrap flex items-center gap-5" aria-label="Main">
 <a class="brand" href="/" {{if eq .Screen "terminal"}}target="_blank" rel="noopener noreferrer"{{end}} translate="no"><svg width="32" height="32" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true"><path d="m16 1 15 7-15 7L1 8zm-10 13 10 5 10-5 5 2-15 7-15-7zm0 8 10 5 10-5 5 2-15 7-15-7z"/></svg>Incus</a>
-<a class="tablink" href="/" {{if eq .Screen "terminal"}}target="_blank" rel="noopener noreferrer"{{end}}>Hosts</a>
+<a class="{{if eq .Screen "audit"}}py-5{{else}}tablink{{end}}" href="/" {{if eq .Screen "terminal"}}target="_blank" rel="noopener noreferrer"{{end}}>Hosts</a>
+{{if and (eq .User.Role "admin") (ne .Screen "terminal")}}<a class="{{if eq .Screen "audit"}}tablink{{else}}py-5{{end}}" href="/audit" {{if eq .Screen "audit"}}aria-current="page"{{end}}>Audit</a>{{end}}
 <div class="ml-auto text-sm text-slate-600 hidden sm:block"><span translate="no">{{.User.Username}}</span> · {{.User.Role}}</div>
 <button class="btn btn-ghost" id="logout">Sign out</button>
 </nav></header>
@@ -37,6 +38,7 @@
 {{else if eq .Screen "wizard"}}{{template "wizard" .}}
 {{else if .Problem}}
 <h1>Resource unavailable</h1><p class="my-5">{{.Problem}}</p><a href="/">Back to hosts</a>
+{{else if eq .Screen "audit"}}{{template "audit" .Audit}}
 {{else if eq .Screen "Hosts"}}
 <div class="bar"><h1>Hosts</h1>{{template "refresh"}}</div>
 <section class="panel grid grid-cols-2 md:grid-cols-4 my-7 py-5" aria-label="Host summary">

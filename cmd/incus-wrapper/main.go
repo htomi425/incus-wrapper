@@ -78,16 +78,15 @@ func run() error {
 	if *ttl <= 0 {
 		return errors.New("confirmation lifetime must be positive")
 	}
-	out := os.Stdout
+	logger := audit.New(os.Stdout)
 	if *auditPath != "" {
 		f, err := audit.Open(*auditPath)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = f.Close() }()
-		out = f
+		logger = audit.NewFile(f)
 	}
-	logger := audit.New(out)
 	if *proxy != "" {
 		ip, err := netip.ParseAddr(*proxy)
 		if err != nil || ip.Zone() != "" {
