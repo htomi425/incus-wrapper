@@ -156,6 +156,7 @@ type uiClient struct {
 	cookie *http.Cookie
 	csrf   string
 	audit  bytes.Buffer
+	logger *audit.Logger
 }
 
 func (c *uiClient) request(method, path, body string, want int) string {
@@ -237,6 +238,7 @@ func loginUI(t *testing.T, role string) (*uiClient, *mockHost) {
 	}
 	c := &uiClient{t: t}
 	logger := audit.New(&c.audit)
+	c.logger = logger
 	c.h = handler(access, pool, logger, time.Minute, terminal.New(pool, access, logger, terminal.Limits{Idle: time.Minute, PerUser: 1}))
 	c.request("GET", "/login", "", 200)
 	c.request("POST", "/api/v1/auth/login", fmt.Sprintf(`{"username":"alice","password":%q}`, pass), 200)

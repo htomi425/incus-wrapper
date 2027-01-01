@@ -1,0 +1,42 @@
+{{define "audit"}}
+<div class="bar"><h1>Audit log</h1>{{template "refresh"}}</div>
+{{if .Recent}}<p class="mb-5 text-sm">Showing recent events since startup (up to 500 events or 8 MiB). Configure a log file for persistent history.</p>{{end}}
+<form method="get" action="/audit" class="panel grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-4 mb-7">
+<label>Host ID<input class="input w-full" name="host" value="{{.Filter.Host}}" placeholder="All hosts" translate="no"></label>
+<label>Actor<input class="input w-full" name="actor" value="{{.Filter.Actor}}" placeholder="All actors" translate="no"></label>
+<label>Action<input class="input w-full" name="action" value="{{.Filter.Action}}" placeholder="All actions" translate="no"></label>
+<label>Risk<input class="input w-full" name="risk" value="{{.Filter.Risk}}" list="risks" placeholder="All risks" translate="no"></label>
+<datalist id="risks"><option value="low"><option value="medium"><option value="high"><option value="critical"></datalist>
+<label>Result<input class="input w-full" name="result" value="{{.Filter.Result}}" list="results" placeholder="All results" translate="no"></label>
+<datalist id="results"><option value="authorized"><option value="accepted"><option value="success"><option value="denied"><option value="error"></datalist>
+<label>From (UTC)<input class="input w-full" type="date" name="from" value="{{.Start}}"></label>
+<label>Before (UTC)<input class="input w-full" type="date" name="until" value="{{.End}}"></label>
+<div class="flex items-end gap-2"><button class="btn primary">Apply filters</button><a class="btn btn-ghost" href="/audit">Clear</a></div>
+</form>
+<div class="bar"><h2>Events</h2><span class="text-sm">Newest first · Exact matches</span></div>
+<div class="panel overflow-x-auto">
+<table class="table" aria-label="Audit events">
+<thead><tr><th>Time (UTC)</th><th>Actor</th><th>Host / project</th><th>Action / target</th><th>Risk</th><th>Result</th><th>Details</th></tr></thead>
+<tbody>{{range .Records}}
+<tr translate="no">
+<td class="whitespace-nowrap">{{.Timestamp.UTC.Format "2006-01-02 15:04:05"}}</td>
+<td><b>{{or .Actor "—"}}</b><code>{{.Role}}</code></td>
+<td>{{or .HostID "—"}}<code>{{.Project}}</code></td>
+<td>{{.Action}}<code>{{.Target}}</code></td>
+<td><span class="badge {{if eq .Risk "critical"}}badge-error{{else if eq .Risk "high"}}badge-warning{{end}}">{{.Risk}}</span></td>
+<td>{{.Result}}<code>{{.Status}}</code></td>
+<td><details><summary class="cursor-pointer text-violet-700" translate="yes">Details</summary>
+<dl class="py-2 text-sm min-w-56"><dt translate="yes">Request ID</dt><dd>{{.RequestID}}</dd>
+<dt translate="yes">Operation ID</dt><dd>{{or .OperationID "—"}}</dd>
+<dt translate="yes">Client IP</dt><dd>{{or .ClientIP "—"}}</dd>
+<dt translate="yes">Confirmation verified</dt><dd>{{.Confirmed}}</dd>
+{{if .Error}}<dt translate="yes">Error</dt><dd>{{.Error}}</dd>{{end}}</dl></details></td>
+</tr>
+{{else}}<tr><td colspan="7">No matching events.</td></tr>{{end}}</tbody>
+</table></div>
+<nav class="flex items-center justify-end gap-4 mt-5" aria-label="Audit pages">
+{{if .Newer}}<a class="btn btn-outline" href="{{.Newer}}">Newer</a>{{end}}
+<span>Page {{.Number}}</span>
+{{if and .More .Older}}<a class="btn btn-outline" href="{{.Older}}">Older</a>{{end}}
+</nav>
+{{end}}

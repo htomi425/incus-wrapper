@@ -66,6 +66,7 @@ type operationRow struct {
 	Updated     time.Time      `json:"updated_at"`
 }
 type view struct {
+	Audit                          auditView
 	Inventory                      inventory
 	User                           auth.User
 	Screen, Project, Host, Problem string
@@ -83,10 +84,12 @@ type view struct {
 }
 
 func registerDashboard(mux *http.ServeMux, a *auth.Service, p *incuspool.Pool, l *audit.Logger) {
-	page := template.Must(template.New("pages").Funcs(template.FuncMap{"segment": url.PathEscape, "sub": func(a, b int) int { return a - b }}).ParseFS(assets, "index.html", "dashboard.html", "workflows.html", "resources.html"))
+	page := template.Must(template.New("pages").Funcs(template.FuncMap{"segment": url.PathEscape, "sub": func(a, b int) int { return a - b }}).ParseFS(assets, "index.html", "dashboard.html", "workflows.html", "resources.html", "audit.html"))
 	d := &dashboard{a, p, l, page}
 	mux.HandleFunc("GET /assets/dashboard.js", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, assets, "dashboard.js") })
 	d.registerWorkflows(mux)
+	mux.HandleFunc("GET /audit", d.auditLog)
+	mux.HandleFunc("GET /api/v1/audit", d.auditLog)
 	mux.HandleFunc("GET /{$}", d.home)
 	mux.HandleFunc("GET /api/v1/hosts", d.home)
 	for _, route := range []string{"instances", "instances/{name}", "operations"} {

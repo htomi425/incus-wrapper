@@ -37,12 +37,18 @@ type Record struct {
 }
 
 type Logger struct {
-	mu     sync.Mutex
-	out    io.Writer
-	failed error
+	mu          sync.Mutex
+	out         io.Writer
+	failed      error
+	file        *os.File
+	recent      [][]byte
+	recentBytes int
 }
 
 func New(out io.Writer) *Logger { return &Logger{out: out} }
+
+// NewFile enables queries against the private descriptor returned by Open.
+func NewFile(f *os.File) *Logger { return &Logger{out: f, file: f} }
 
 func Open(path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
@@ -80,6 +86,9 @@ func (l *Logger) Write(record Record) error {
 	n, err := l.out.Write(data)
 	if err == nil && n != len(data) {
 		err = io.ErrShortWrite
+	}
+	if err == nil && l.file == nil {
+		l.remember(data)
 	}
 	l.failed = err
 	return err
