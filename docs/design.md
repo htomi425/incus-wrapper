@@ -390,6 +390,24 @@ not regressed. Full smartphone support is a next-phase task, sequenced after
 the MVP is usable on PC. It must not be treated as optional polish to drop:
 smartphone non-support is the owner's stated biggest drawback of Proxmox.
 
+Caveats from the design review of this assessment (2027-01-01):
+
+- "Concentrated in the presentation layer" is slightly optimistic for the
+  terminal. Mobile OSes suspend/discard background tabs, and the current
+  reconnect-equals-new-session model means checking another screen while a
+  command runs is effectively unusable on a phone. The next phase may need
+  backend session retention/re-attach (or in-app screen switching), plus
+  `visualViewport` tracking with debounced resize, an auxiliary key bar
+  (Ctrl/Alt/Esc/Tab/arrows), and font-size/column handling. The create
+  wizard likewise needs image selection from the images list API instead of
+  hand-typed 64-char fingerprints, and `autocapitalize`/`autocorrect`/
+  `spellcheck` off on identifier fields.
+- MVP hygiene floor, concretely: at 390px width, no horizontal scrolling
+  outside table frames; destructive-action buttons keep generous tap size
+  and spacing (e.g. snapshot Restore/Delete must not be adjacent `btn-sm`
+  targets); guard modal subject and input stay simultaneously visible with
+  the software keyboard open.
+
 ### Other next-phase topics
 
 - Screen/UX improvements referencing the three UIs above.
